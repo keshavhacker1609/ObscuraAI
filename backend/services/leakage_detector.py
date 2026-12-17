@@ -24,7 +24,7 @@ def detect_leakage(dataset_name: str = "synthetic") -> dict:
     -------
     dict with leakage_score, risk_level, and per-attribute breakdown
     """
-    from ml_engine.data.generate_synthetic_celeba import load_dataset
+    from ml_engine.data.synthetic import load_dataset
     from ml_engine.module1_audit.audit_pipeline import run_audit_pipeline
     import numpy as np
 
@@ -32,6 +32,7 @@ def detect_leakage(dataset_name: str = "synthetic") -> dict:
     results = run_audit_pipeline(
         embeddings=ds["embeddings"],
         labels={k: ds[k] for k in ["gender", "age_group", "ethnicity"]},
+        identity_ids=ds.get("identity_ids"),
         tag="quick_detect",
         save=False,
     )

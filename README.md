@@ -1,310 +1,200 @@
-# ObscuraAI 🔐
+# ObscuraAI
 
-**Adversarial Demographic Leakage Auditing & Mitigation Framework**
+**Auditing and mitigating demographic attribute leakage in face-recognition embeddings**
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
 [![License](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](LICENSE)
 
-> Modern face recognition models silently encode sensitive demographic attributes — gender, age group, and ethnicity — inside their embedding vectors. **ObscuraAI** detects, quantifies, and suppresses this leakage through a fully automated three-module pipeline, backed by a live React dashboard, an async FastAPI orchestration layer, and a cryptographically tamper-evident audit trail.
+Face-recognition embeddings are trained to encode identity, but they also encode
+**gender, age and ethnicity**. Anyone holding the vectors can train a classifier to
+recover those attributes, without ever seeing a face. ObscuraAI measures that leakage,
+applies three defences, and checks each one against a fresh attacker and against
+face-verification accuracy.
+
+> **Status:** research prototype. All numbers below come from a **controlled synthetic
+> testbed** whose leakage structure is known by construction. That validates the
+> pipeline and exposes how the defences fail, but it is not a claim about any deployed
+> face-recognition model. The real-data path (ArcFace on FairFace) is implemented in
+> [`ml_engine/data/real_embeddings.py`](ml_engine/data/real_embeddings.py) and is the
+> next experiment.
 
 ---
 
-## What It Does
+## Research question
 
-Face recognition systems produce high-dimensional feature embeddings optimised for identity matching. A critical but often overlooked side-effect is **demographic attribute leakage** — adversarial classifiers can reliably extract sensitive traits from these embeddings with high accuracy, posing serious GDPR, AI Act, and biometric fairness compliance risks.
+*When a defence claims to remove a protected attribute from face embeddings, does the
+attribute actually become unrecoverable, and what does removal cost in verification
+accuracy?*
 
-ObscuraAI provides end-to-end accountability for this vulnerability across three modules:
+Three defences are compared under one protocol:
 
-| Module | Purpose |
-|--------|---------|
-| **Module 1 — Adversarial Audit** | Trains LR + MLP attacker models against raw 512-dim embeddings to measure baseline demographic leakage via AUC-ROC, Privacy Leakage Score, and Mutual Information estimation |
-| **Module 2 — Mitigation Engine** | Applies Gradient Reversal Layer (GRL) adversarial disentanglement with λ-sweep and Gaussian noise injection with σ-sweep — produces a full utility–privacy Pareto frontier |
-| **Module 3 — Reporting** | Generates IEEE-standardised model cards with SHA-256 audit hashes, Max Demographic Disparity (MDD), Equalised Odds Difference (EOD), TAR@FAR utility metrics, and 7 publication-quality plots |
+| Defence | What it does | Guarantee |
+|---|---|---|
+| **LEACE** (Belrose et al., NeurIPS 2023) | Closed-form affine map that zeroes the covariance between embeddings and attribute labels | No *linear* classifier can beat chance |
+| **Adversarial GRL** (Ganin & Lempitsky, 2015) | Learned projector trained against attribute discriminators through a Gradient Reversal Layer, while preserving pairwise similarity | None (empirical) |
+| **Gaussian noise** | Adds isotropic noise of norm σ and re-normalises | None (heuristic; not differential privacy) |
 
----
+## Evaluation protocol
 
-## Architecture
+* **Identity-disjoint split.** No identity appears in both train and test. A per-sample
+  split lets a probe memorise identity → attribute and inflates measured leakage; the
+  benchmark quantifies this as an ablation.
+* **Fresh probes after every defence.** A logistic-regression probe (linear leakage) and
+  a 2-layer MLP probe (non-linear leakage) are trained from scratch on the *sanitised*
+  training embeddings and evaluated on sanitised test embeddings. The adversary used
+  during GRL training is never used for evaluation (Elazar & Goldberg, 2018).
+* **Leakage** = best-probe AUC (macro one-vs-rest for multi-class). 0.5 = chance.
+* **Utility** = face-verification TAR at FAR = 1e-3 and 1e-2 over all genuine pairs and
+  200,000 impostor pairs of test identities.
+* **5 seeds**: each seed regenerates the data, the split, and all model initialisations.
+  Tables report mean ± std.
+
+## Results (synthetic testbed, 5 seeds)
+
+<!-- RESULTS:START -->
+Mean ± std over 5 seeds. 9,600 train / 2,400 test embeddings per seed, identity-disjoint. AUC 0.5 = chance. Generated by `python -m experiments.render_docs` from `results/benchmark/summary.json`.
+
+**Table 1. Probe AUC per attribute after each defence**
+
+| Method | Gender LR | Gender MLP | Age group LR | Age group MLP | Ethnicity LR | Ethnicity MLP |
+|---|---|---|---|---|---|---|
+| Baseline (no defence) | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.946 ± 0.006 | 0.953 ± 0.013 | 0.946 ± 0.005 | 0.971 ± 0.009 |
+| LEACE (linear erasure) | 0.504 ± 0.015 | 0.495 ± 0.007 | 0.501 ± 0.019 | 0.792 ± 0.076 | 0.512 ± 0.026 | 0.709 ± 0.089 |
+| GRL λ=1 | 0.999 ± 0.000 | 0.993 ± 0.004 | 0.913 ± 0.012 | 0.912 ± 0.041 | 0.929 ± 0.007 | 0.899 ± 0.035 |
+| GRL λ=4 | 0.995 ± 0.005 | 0.989 ± 0.005 | 0.891 ± 0.019 | 0.858 ± 0.039 | 0.914 ± 0.007 | 0.885 ± 0.024 |
+| Gaussian noise σ=0.5 | 0.982 ± 0.003 | 0.978 ± 0.003 | 0.845 ± 0.008 | 0.861 ± 0.014 | 0.882 ± 0.008 | 0.910 ± 0.013 |
+| Gaussian noise σ=1 | 0.895 ± 0.010 | 0.884 ± 0.011 | 0.728 ± 0.013 | 0.717 ± 0.011 | 0.787 ± 0.008 | 0.771 ± 0.009 |
+
+**Table 2. Verification utility on test identities**
+
+| Method | TAR@FAR=1e-3 | TAR@FAR=1e-2 |
+|---|---|---|
+| Baseline (no defence) | 0.849 ± 0.009 | 0.974 ± 0.001 |
+| LEACE (linear erasure) | 0.825 ± 0.011 | 0.967 ± 0.002 |
+| GRL λ=1 | 0.829 ± 0.007 | 0.968 ± 0.002 |
+| GRL λ=4 | 0.811 ± 0.014 | 0.962 ± 0.005 |
+| Gaussian noise σ=0.5 | 0.793 ± 0.009 | 0.956 ± 0.002 |
+| Gaussian noise σ=1 | 0.553 ± 0.015 | 0.842 ± 0.006 |
+
+**Table 3. Protocol ablation: per-sample vs identity-disjoint split (baseline, best probe)**
+
+| Split | Gender | Age group | Ethnicity |
+|---|---|---|---|
+| Identity-disjoint | 1.000 ± 0.000 | 0.954 ± 0.012 | 0.971 ± 0.009 |
+| Per-sample | 1.000 ± 0.000 | 0.992 ± 0.003 | 0.996 ± 0.001 |
+
+**What the numbers show**
+
+* **LEACE brings linear probes to chance**: the highest LR AUC after LEACE is 0.512. Verification barely moves (TAR@FAR=1e-3 0.849 → 0.825).
+* **Non-linear leakage survives LEACE**: the MLP probe still reaches gender 0.495, age group 0.792, ethnicity 0.709 AUC, worst for age group.
+* **GRL removes little**: the lowest best-probe AUC across λ ∈ {1, 4} is gender 0.996, age group 0.895, ethnicity 0.914, while TAR@FAR=1e-3 falls to 0.811 at λ=4.
+* **Noise costs utility first**: at σ=1, TAR@FAR=1e-3 drops to 0.553 while every attribute stays above 0.728 AUC.
+* **Split choice matters**: a per-sample split raises measured AUC by up to 0.038 over the identity-disjoint split.
+
+![privacy/utility](results/benchmark/privacy_utility.png)
+![probe gap](results/benchmark/probe_gap.png)
+<!-- RESULTS:END -->
+
+## Synthetic testbed
+
+[`ml_engine/data/synthetic.py`](ml_engine/data/synthetic.py) generates 12,000 unit-norm
+512-d embeddings (1,500 identities × 8 images). Each identity has a fixed gender, age
+group and ethnicity. Embeddings combine:
+
+* an identity component in a 64-d subspace, so impostor similarities are realistic and
+  verification is non-trivial;
+* a **linear** attribute component (class-dependent mean shift);
+* a **sign-flipped** attribute component whose direction depends on a second attribute,
+  so its class-conditional mean is near zero. Linear probes and linear erasure mostly
+  miss it; a non-linear probe can recover it.
+
+Because the testbed is fully specified, it can show *why* a defence fails, not just
+*that* it does.
+
+## Repository layout
 
 ```
 ObscuraAI/
-├── ml_engine/                         # Core scientific pipeline
-│   ├── config.py                      # Hyperparameters, paths, risk thresholds
-│   ├── run_full_pipeline.py           # End-to-end CLI runner
+├── ml_engine/
+│   ├── config.py                    hyperparameters, seeds, testbed settings
+│   ├── run_full_pipeline.py         single-seed pipeline → dashboard results
 │   ├── data/
-│   │   └── generate_synthetic_celeba.py  # Synthetic 512-dim embedding generator
-│   ├── module1_audit/
-│   │   ├── attacker.py                # LR + MLP attackers, AUC / MI metrics
-│   │   └── audit_pipeline.py         # Train/test split, orchestration, risk summary
-│   ├── module2_mitigate/
-│   │   ├── adversarial.py            # GRL network, AdversarialDisentangler, λ-sweep
-│   │   ├── noise_injection.py        # Gaussian noise, SNR/drift metrics, σ-sweep
-│   │   └── mitigation_pipeline.py
-│   └── module3_report/
-│       ├── metrics_engine.py         # Privacy, utility, fairness (MDD, EOD)
-│       ├── visualizer.py             # 7 matplotlib publication-quality plots
-│       └── report_generator.py      # IEEE model card + SHA-256 audit hash
-├── backend/                           # FastAPI async orchestrator — port 8000
-│   ├── main.py
-│   ├── routes/
-│   │   ├── pipeline.py               # POST /pipeline/run · GET /pipeline/status
-│   │   ├── audit.py                  # /audit · /audit/summary · /roc-data · /per-class
-│   │   ├── mitigate.py               # /mitigate · /comparison · sweep endpoints
-│   │   ├── metrics.py                # /metrics/overview · /fairness · /utility
-│   │   ├── report.py                 # /report · /report/download · /report/audit-trail
-│   │   ├── visualizations.py         # /visualizations (structured array + PNG serving)
-│   │   ├── logs.py                   # /logs · /logs/integrity — cryptographic chain
-│   │   └── upload.py                 # POST /upload — custom .npz embedding upload
-│   └── services/
-│       ├── pipeline_runner.py        # Background thread, 12 audit checkpoints
-│       └── audit_log.py             # SHA-256 blockchain-style tamper-evident log
-└── frontend/                          # React 19 dashboard — port 3000
-    └── src/
-        ├── pages/
-        │   ├── Dashboard.jsx         # KPI cards, live audit log, architecture flow
-        │   ├── AuditPage.jsx         # ROC curves, per-class F1, radar chart
-        │   ├── MitigationPage.jsx    # Before/after, Pareto sweep curves, TAR@FAR
-        │   ├── ReportPage.jsx        # SHA-256 display, fairness chart, audit trail
-        │   └── VisualizationsPage.jsx  # 7-plot gallery with category filter
-        └── components/
-            ├── Sidebar.jsx
-            └── Badge.jsx
+│   │   ├── synthetic.py             synthetic testbed generator + dataset loader
+│   │   ├── splits.py                identity-disjoint split
+│   │   └── real_embeddings.py       ArcFace (InsightFace) extraction for FairFace
+│   ├── module1_audit/               LR + MLP probes, measured ROC curves
+│   ├── module2_mitigate/            leace.py · adversarial.py (GRL) · noise_injection.py
+│   └── module3_report/              TAR@FAR, fairness, plots, model card
+├── experiments/benchmark.py         multi-seed benchmark → results/benchmark/
+├── tests/test_core.py               unit tests (LEACE guarantee, TAR@FAR, splits, GRL)
+├── backend/                         FastAPI API + hash-chained run log
+└── frontend/                        React + Recharts dashboard
 ```
 
----
+## Quick start
 
-## Pipeline Flow
-
-```
-User → "Run Pipeline"
-         │
-         ▼
-POST /pipeline/run
-         │
-         ▼  (background thread — polls GET /pipeline/status every 4 s)
-┌────────────────────────────────────────────────────────────────────┐
-│  Step 0  │  Load / generate synthetic 512-dim CelebA embeddings   │
-│  Step 1  │  Module 1 — LR + MLP attacker training per attribute   │
-│  Step 2  │  Module 2 — GRL adversarial (λ=0.8, 60 ep) + noise    │
-│  Step 3a │  Fairness — per-group leakage, MDD, EOD                │
-│  Step 3b │  Utility — TAR@FAR face verification simulation         │
-│  Step 3c │  Visualize — 7 matplotlib publication-quality plots     │
-│  Step 3d │  Report — IEEE model card + SHA-256 audit hash          │
-└────────────────────────────────────────────────────────────────────┘
-         │  Every step emits a SHA-256 chained audit log entry
-         ▼
-Dashboard unlocks: Audit · Mitigation · Report · Visualizations
-```
-
----
-
-## Key Features
-
-### Module 1 — Adversarial Audit
-- **Logistic Regression attacker** — linear lower-bound leakage estimate
-- **MLP attacker** (256 → 128, LayerNorm + GELU + Dropout) — non-linear upper-bound
-- **Privacy Leakage Score** — normalised above-chance metric `(AUC − chance) / (1 − chance)`
-- **Mutual Information** estimation across top-20 embedding dimensions
-- **Risk levels**: CRITICAL (>0.90) / HIGH (>0.75) / MEDIUM (>0.60) / LOW (>0.55) / NEGLIGIBLE
-- **Per-class precision/recall/F1** from MLP classification report via `/audit/per-class`
-- **Parametric ROC curves** (baseline vs. post-mitigation) for interactive Recharts rendering
-
-### Module 2 — Mitigation Engine
-- **Gradient Reversal Layer (GRL)** — `L_total = L_cosine + λ · L_adversarial`
-  - Architecture: EmbeddingProjector (residual) → GRL → AttributeDiscriminator (per attribute)
-  - λ-sweep over `[0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0]`
-- **Gaussian Noise Injection** — ε ~ N(0, σ²) on L2-normalised embeddings
-  - σ-sweep over `[0.0, 0.01, 0.05, 0.10, 0.20, 0.30, 0.50]`
-  - Drift metrics: cosine similarity preservation, L2 distance, SNR (dB)
-- **TAR@FAR utility** measurement at FAR ∈ {0.1 %, 1 %, 10 %}
-
-### Module 3 — Reporting & Accountability
-- **IEEE Model Card** (JSON) — `model_card_version`, `framework`, `dataset`, `privacy_analysis`, `mitigation`, `utility`, `fairness`, `recommendations`, `attribute_narratives`
-- **SHA-256 Audit Hash** — deterministic hash over baseline summary + comparison table + fairness MDD + dataset metadata. Reproducible: same run always yields the same hash
-- **Fairness Metrics**
-  - *Max Demographic Disparity (MDD)* — max leakage gap across ethnicity subgroups
-  - *Equalised Odds Difference (EOD)* — max balanced-accuracy gap across demographic groups
-- **7 Publication-Quality Plots** — ROC curves, leakage bars, radar chart, trade-off curves, before/after comparison, adversarial training history, fairness disparity
-- **Model Card JSON export** via `GET /report/download`
-
-### Cryptographic Audit Trail
-- **Blockchain-style chained log** — each entry stores `prev_hash` of the preceding entry's hash
-- **Chain-integrity verification** via `GET /logs/integrity` — detects post-hoc tampering at the first broken sequence
-- **12 checkpoints** emitted per pipeline run (dataset load → model card)
-- **Live display** in the React dashboard with truncated chain hashes
-
----
-
-## Quickstart
-
-**Requirements:** Python 3.9+, Node.js 18+
-
-### 1. Clone & set up Python environment
 ```bash
-git clone https://github.com/keshavhacker1609/ObscuraAI.git
-cd ObscuraAI
+python -m venv venv && source venv/bin/activate      # Windows: venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
 
-python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS / Linux
-source venv/bin/activate
-
-pip install -r backend/requirements.txt
+pytest -q                                            # unit tests
+python -m experiments.benchmark --seeds 0 1 2 3 4    # paper numbers → results/benchmark/
+python ml_engine/run_full_pipeline.py                # dashboard results + plots
 ```
 
-### 2. Start the backend
+Dashboard:
+
 ```bash
-uvicorn main:app --reload --port 8000 --app-dir backend
+uvicorn main:app --port 8000 --app-dir backend
+npm --prefix frontend install && npm --prefix frontend start   # http://localhost:3000
 ```
-Interactive API docs → **http://localhost:8000/docs**
 
-### 3. Start the frontend
+### Running on real embeddings
+
 ```bash
-cd frontend
-npm install
-npm start
-```
-Dashboard → **http://localhost:3000**
-
-### 4. Run the pipeline
-Open the dashboard and click **"Deep Run Pipeline"** (~3–5 min on CPU, full λ/σ sweep) or **"Fast Demo"** (~45 s, no sweep).
-
----
-
-## CLI Usage
-
-Run the full pipeline without the web interface:
-```bash
-python ml_engine/run_full_pipeline.py --dataset synthetic
+pip install -r requirements-real.txt
+python ml_engine/data/real_embeddings.py --images <fairface_dir> \
+    --labels <fairface_dir>/fairface_label_val.csv --format fairface
+python -m experiments.benchmark --dataset real
 ```
 
-Skip the λ/σ parameter sweep for a faster run:
-```bash
-python ml_engine/run_full_pipeline.py --dataset synthetic --skip-sweep
-```
+FairFace has no identity labels, so verification utility is skipped on it; use a dataset
+with identities (e.g. RFW) through the `generic` CSV format to measure TAR@FAR.
 
-Upload and audit custom embeddings:
-```bash
-# 1. Upload a .npz file containing embeddings, gender, age_group, ethnicity arrays
-curl -X POST http://localhost:8000/upload -F "file=@my_embeddings.npz"
+## Reporting and audit trail
 
-# 2. Run pipeline on uploaded data
-curl -X POST "http://localhost:8000/pipeline/run?dataset=uploaded&sweep=false"
-```
+* **Model card** (`ml_engine/results/model_card.json`), structured after Mitchell et al.
+  (2019): dataset, protocol, per-attribute leakage, per-defence utility, per-group
+  verification and leakage gaps, limitations.
+* **Results digest**: SHA-256 over the core results. Anyone holding a published digest
+  can detect later edits; it is not a signature and does not prove authorship.
+* **Run log**: the API keeps a hash-chained, in-memory log of pipeline events. It detects
+  in-place edits to entries; it is not persisted and not signed.
 
----
+## Limitations
 
-## API Reference
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/pipeline/run` | Start the ML pipeline (`dataset`, `sweep` params) |
-| `GET`  | `/pipeline/status` | Live status, progress %, run ID |
-| `GET`  | `/audit` | Full baseline audit results |
-| `GET`  | `/audit/summary` | Risk levels + leakage scores per attribute |
-| `GET`  | `/audit/roc-data` | Parametric ROC curve points (baseline + post-mitigation) |
-| `GET`  | `/audit/per-class` | Per-class precision / recall / F1 |
-| `GET`  | `/mitigate` | Full mitigation results |
-| `GET`  | `/mitigate/comparison` | Before/after AUC reduction table |
-| `GET`  | `/mitigate/sweep/adversarial` | λ-sweep Pareto data |
-| `GET`  | `/mitigate/sweep/noise` | σ-sweep Pareto data |
-| `GET`  | `/metrics/overview` | Single-call dashboard overview |
-| `GET`  | `/metrics/fairness` | Per-group leakage, MDD, EOD |
-| `GET`  | `/metrics/utility` | TAR@FAR verification metrics |
-| `GET`  | `/report` | Full IEEE model card JSON |
-| `GET`  | `/report/download` | Download model card as `.json` |
-| `GET`  | `/report/audit-trail` | Cryptographic audit log + chain integrity |
-| `GET`  | `/visualizations` | All generated plots as structured array |
-| `GET`  | `/visualizations/{name}` | Serve individual plot PNG |
-| `GET`  | `/logs` | Audit log entries (`last_n` param) |
-| `GET`  | `/logs/integrity` | Verify full SHA-256 chain |
-| `POST` | `/upload` | Upload custom `.npz` embedding file |
-
----
-
-## Metrics Reference
-
-### Privacy
-| Metric | Range | Interpretation |
-|--------|-------|----------------|
-| AUC-ROC | 0.5 – 1.0 | 0.5 = random baseline · 1.0 = perfect attribute extraction |
-| Privacy Leakage Score | 0 – 1 | Normalised above-chance leakage |
-| Mutual Information | ≥ 0 | Average MI across top-20 embedding dims |
-
-### Utility
-| Metric | Description |
-|--------|-------------|
-| TAR@FAR 0.1 % | True Accept Rate at 0.1 % False Accept Rate |
-| TAR@FAR 1 % | True Accept Rate at 1 % False Accept Rate |
-| Mean Genuine Similarity | Average cosine similarity for genuine pairs post-sanitisation |
-
-### Fairness
-| Metric | Description |
-|--------|-------------|
-| MDD | Max leakage gap across ethnicity subgroups |
-| EOD | Max balanced-accuracy gap across demographic groups |
-
-### Risk Levels
-| Level | AUC Threshold | Action |
-|-------|--------------|--------|
-| CRITICAL | > 0.90 | Block deployment — apply GRL with λ ≥ 1.0 |
-| HIGH | > 0.75 | Adversarial mitigation required before deployment |
-| MEDIUM | > 0.60 | Noise injection (σ = 0.05) may suffice |
-| LOW | > 0.55 | Monitor; re-audit after model updates |
-| NEGLIGIBLE | ≤ 0.55 | Near-random — attribute information suppressed |
-
----
-
-## Tech Stack
-
-| Layer | Technologies |
-|-------|-------------|
-| ML / AI | PyTorch 2.0+, scikit-learn, NumPy, SciPy |
-| Visualisation | Matplotlib (dark theme, 150 DPI) |
-| Backend | FastAPI 0.111, Uvicorn 0.30, Pydantic v2 |
-| Frontend | React 19, Recharts, Framer Motion, react-hot-toast, react-icons |
-| Security | SHA-256 blockchain-style audit log, tamper-detection via chain integrity |
-| Data | Synthetic 512-dim CelebA-inspired embeddings (N = 12,000, D = 512) |
-
----
+* All reported numbers are on synthetic data.
+* Probe AUC is a lower bound on leakage; a stronger attacker may extract more.
+* LEACE's guarantee is linear only, which is exactly the gap the benchmark measures.
+* GRL results depend on the adversary's strength and training schedule; the
+  implementation uses extra discriminator steps per batch to avoid a weak adversary.
 
 ## References
 
-- Morales et al. (2020) *SensitiveNets: Learning Agnostic Representations with Application to Face Recognition.* **IEEE TPAMI**
-- Terhorst et al. (2021) *Comprehensive Study of Face Recognition Biases Beyond Demographics.* **IEEE TIFS**
-- Ganin & Lempitsky (2015) *Unsupervised Domain Adaptation by Backpropagation.* **ICML**
-- Dhar et al. (2021) *PASS: Protected Attribute Suppression System for Mitigating Bias in Face Recognition.* **ICCV**
-- Gong & Liu (2021) *Mitigating Face Recognition Bias via Group-Adaptive Classifier.* **CVPR**
-- Mirjalili et al. (2020) *PrivacyNet: Semi-Adversarial Networks for Attribute Obfuscation.* **IEEE TIP**
-- NIST (2023) *Face Recognition Vendor Test (FRVT) — Privacy Analysis Framework*
-- Dwork et al. (2014) *The Algorithmic Foundations of Differential Privacy*
+* Belrose et al. (2023). *LEACE: Perfect linear concept erasure in closed form.* NeurIPS.
+* Ganin & Lempitsky (2015). *Unsupervised Domain Adaptation by Backpropagation.* ICML.
+* Elazar & Goldberg (2018). *Adversarial Removal of Demographic Attributes from Text Data.* EMNLP.
+* Ravfogel et al. (2020). *Null It Out: Guarding Protected Attributes by Iterative Nullspace Projection.* ACL.
+* Morales et al. (2021). *SensitiveNets: Learning Agnostic Representations with Application to Face Images.* IEEE TPAMI.
+* Dhar et al. (2021). *PASS: Protected Attribute Suppression System for Mitigating Bias in Face Recognition.* ICCV.
+* Terhörst et al. (2022). *A Comprehensive Study on Face Recognition Biases Beyond Demographics.* IEEE Transactions on Technology and Society.
+* Kärkkäinen & Joo (2021). *FairFace: Face Attribute Dataset for Balanced Race, Gender, and Age.* WACV.
+* Mitchell et al. (2019). *Model Cards for Model Reporting.* FAT*.
 
----
+## Authors
 
-## Changelog
-
-### v2.1.0
-- Add `audit_log.py` — SHA-256 blockchain-style tamper-evident log with chain-integrity verification
-- Add `logs.py` router — `GET /logs`, `GET /logs/integrity`
-- Pipeline emits 12 real audit log entries with `run_id` tracking at every step
-- Fix `/visualizations` — now returns structured array (was broken flat dict; frontend always showed empty)
-- Fix `ReportPage` — correct API field mapping; live audit trail with chain hashes
-- Add `GET /audit/roc-data` — parametric ROC curves for Recharts rendering
-- Add `GET /audit/per-class` — per-class precision/recall/F1 from MLP report
-- Add `GET /report/download` — downloadable model card JSON
-- Add `GET /report/audit-trail` — live cryptographic audit trail endpoint
-- Add Equalised Odds Difference (EOD) fairness metric
-- SHA-256 `audit_hash` computed and embedded in every model card
-- Replace dead legacy `leakage_detector.py` mock code with real ML engine delegation
-- Fix redundant double train_test_split in `audit_pipeline.py`
-- Rebrand frontend + sidebar to ObscuraAI v2.1
-
-### v2.0.0
-- Initial ObscuraAI release with 3-module pipeline, FastAPI backend, React dashboard
-
----
-
-*Built by [keshavhacker1609](https://github.com/keshavhacker1609)*
+Keshav Singla · Abhilipsa Sahoo, SRM Institute of Science and Technology, Chennai.

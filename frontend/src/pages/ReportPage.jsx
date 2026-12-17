@@ -154,7 +154,7 @@ export default function ReportPage() {
             disabled={generating}
             style={{ minWidth: 150, opacity: generating ? 0.7 : 1 }}
           >
-            {generating ? '⏳ Generating…' : '📄 Generate Report'}
+            {generating ? '⏳ Generating…' : 'Generate Report'}
           </button>
         </div>
       </div>
@@ -166,14 +166,14 @@ export default function ReportPage() {
           </div>
           <h1 className="page-title">Reporting &amp; Accountability</h1>
           <p className="page-subtitle">
-            IEEE-standardised model cards, formal privacy reporting, and a cryptographically chained audit trail
+            JSON model card, per-defence utility and fairness gaps, and a hash-chained run log
           </p>
         </div>
 
         {!report && !generating && (
           <div className="card" style={{ marginBottom: 20 }}>
             <div className="empty-state">
-              <div className="empty-state-icon">📋</div>
+              <div className="empty-state-icon"></div>
               <h3>No Report Yet</h3>
               <p>Click <strong>Generate Report</strong> to run the pipeline and produce the model card.</p>
             </div>
@@ -188,7 +188,7 @@ export default function ReportPage() {
               {/* Model Card */}
               <motion.div className="card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
                 <div className="card-header">
-                  <div className="card-title">📋 Model Card Summary</div>
+                  <div className="card-title">Model Card Summary</div>
                   <Badge level={privacy.overall_risk} />
                 </div>
                 <div className="card-body">
@@ -247,7 +247,7 @@ export default function ReportPage() {
               {/* Privacy Report */}
               <motion.div className="card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 }}>
                 <div className="card-header">
-                  <div className="card-title">🔒 Privacy Report</div>
+                  <div className="card-title">Privacy Report</div>
                   {report.audit_hash && <IntegrityChip valid={integrity.valid !== false} />}
                 </div>
                 <div className="card-body">
@@ -309,7 +309,7 @@ export default function ReportPage() {
                           border: `1px solid ${isWarn ? '#fde68a' : '#e2e8f0'}`,
                           fontSize: 12, color: '#334155', lineHeight: 1.5,
                         }}>
-                          {isWarn ? '⚠️ ' : '✓ '}{rec}
+                          {isWarn ? '' : ''}{rec}
                         </div>
                       );
                     })}
@@ -321,7 +321,7 @@ export default function ReportPage() {
             {/* ── Row 2: Fairness Analysis ─── */}
             <div className="card" style={{ marginBottom: 20 }}>
               <div className="card-header">
-                <div className="card-title">⚖️ Fairness Analysis — Leakage Disparity Across Demographic Groups</div>
+                <div className="card-title">Fairness Analysis — Leakage Disparity Across Demographic Groups</div>
                 <span style={{ fontSize: 11, color: '#94a3b8' }}>
                   MDD = {(fairData.max_demographic_disparity || 0).toFixed(4)} &nbsp;|&nbsp;
                   EOD = {(fairData.equalised_odds_difference || 0).toFixed(4)}
@@ -408,7 +408,7 @@ export default function ReportPage() {
             {report.attribute_narratives && Object.keys(report.attribute_narratives).length > 0 && (
               <div className="card" style={{ marginBottom: 20 }}>
                 <div className="card-header">
-                  <div className="card-title">📝 Attribute Leakage Narratives</div>
+                  <div className="card-title">Attribute Leakage Narratives</div>
                 </div>
                 <div className="card-body">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -436,7 +436,7 @@ export default function ReportPage() {
           <div style={{ background: '#0f172a', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ color: '#f8fafc', fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
-                🔒 Cryptographic Audit Trail
+                Hash-chained Run Log
                 {auditTrail && <IntegrityChip valid={integrity.valid !== false} />}
               </div>
               <div style={{ color: '#64748b', fontSize: 11.5, marginTop: 2 }}>
@@ -494,10 +494,10 @@ export default function ReportPage() {
 
           <div style={{ background: '#f8fafc', padding: '12px 20px', borderTop: '1px solid #e2e8f0', display: 'flex', gap: 10 }}>
             <button className="btn btn-secondary btn-sm" onClick={() => fetchAll()}>
-              🔄 Refresh Log
+              Refresh Log
             </button>
             <button className="btn btn-primary btn-sm" onClick={handleDownload}>
-              📥 Download Model Card JSON
+              Download Model Card JSON
             </button>
           </div>
         </div>

@@ -58,12 +58,14 @@ export default function MitigationPage() {
 
   const comparison = mitig?.comparison  || [];
   const advSweep   = mitig?.adv_sweep   || [];
+  const s          = mitig?.settings    || {};
   const noiseSweep = mitig?.noise_sweep || [];
 
   const barData = comparison.map(r => ({
     attr:        r.attribute.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase()),
     Baseline:    parseFloat((r.baseline_auc || 0).toFixed(4)),
     Adversarial: parseFloat((r.adv_auc || 0).toFixed(4)),
+    LEACE:       parseFloat((r.leace_auc || 0).toFixed(4)),
     Noise:       parseFloat((r.noise_auc || 0).toFixed(4)),
   }));
 
@@ -80,7 +82,7 @@ export default function MitigationPage() {
       <div className="page-content">
         <div className="card">
           <div className="empty-state">
-            <div className="empty-state-icon">🛡️</div>
+            <div className="empty-state-icon"></div>
             <h3>No Mitigation Results</h3>
             <p>Run the full pipeline from the dashboard first.</p>
           </div>
@@ -100,7 +102,7 @@ export default function MitigationPage() {
         <div className="topbar-right">
           <span className="topbar-badge">MODULE 02</span>
           <span className="topbar-badge" style={{ background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe' }}>
-            2 Techniques Applied
+            {comparison.length ? '3 defences compared' : 'Not run'}
           </span>
         </div>
       </div>
@@ -110,8 +112,8 @@ export default function MitigationPage() {
           <div className="module-badge" style={{ background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe' }}>MODULE 02</div>
           <h1 className="page-title">Leakage Mitigation Workbench</h1>
           <p className="page-subtitle">
-            Adversarial Attribute Disentanglement (GRL + λ-sweep) &amp; Gaussian Noise Injection (σ-sweep).
-            Utility–privacy Pareto frontier analysis with TAR@FAR identity preservation metrics.
+            LEACE linear erasure, adversarial removal with a gradient reversal layer, and Gaussian noise.
+            Each defence is re-audited with fresh probes and scored on face-verification TAR@FAR.
           </p>
         </div>
 
@@ -119,14 +121,14 @@ export default function MitigationPage() {
         <div className="grid-2" style={{ marginBottom: 20 }}>
           <motion.div className="card" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}>
             <div className="card-header" style={{ borderLeft: '4px solid #2563eb' }}>
-              <div className="card-title">🎭 Adversarial Disentanglement</div>
+              <div className="card-title">Adversarial GRL</div>
             </div>
             <div className="card-body">
               <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.75, marginBottom: 14 }}>
                 <div><strong>Architecture:</strong> EmbeddingProjector + GradientReversalLayer + AttributeDiscriminator</div>
-                <div><strong>Loss:</strong> L<sub>total</sub> = L<sub>cosine</sub> + λ · L<sub>adversarial</sub></div>
-                <div><strong>Config:</strong> λ = 0.8 · Epochs = 60 · Grid: {'{0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0}'}</div>
-                <div><strong>Reference:</strong> Ganin &amp; Lempitsky (2015), Morales et al. (2020 IEEE TPAMI)</div>
+                <div><strong>Loss:</strong> L<sub>total</sub> = L<sub>similarity</sub> + λ · L<sub>adversarial</sub> (via gradient reversal)</div>
+                <div><strong>Config:</strong> λ = {s.adv_lambda ?? '—'} · {s.adv_epochs ?? '—'} epochs · {s.disc_steps ?? '—'} discriminator steps per batch{s.lambda_grid?.length ? ` · sweep λ ∈ {${s.lambda_grid.join(', ')}}` : ''}</div>
+                <div><strong>Reference:</strong> Ganin &amp; Lempitsky (2015), Morales et al. (2021 IEEE TPAMI)</div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {comparison.map(r => (
@@ -140,7 +142,7 @@ export default function MitigationPage() {
                     <div style={{ fontSize: 18, fontWeight: 800, color: '#1d4ed8' }}>
                       ↓{r.adv_reduction_pct?.toFixed(1)}%
                     </div>
-                    <div style={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>AUC reduction</div>
+                    <div style={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>above-chance AUC removed</div>
                   </div>
                 ))}
               </div>
@@ -149,14 +151,14 @@ export default function MitigationPage() {
 
           <motion.div className="card" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.08 }}>
             <div className="card-header" style={{ borderLeft: '4px solid #7c3aed' }}>
-              <div className="card-title">💨 Gaussian Noise Injection</div>
+              <div className="card-title">Gaussian Noise Injection</div>
             </div>
             <div className="card-body">
               <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.75, marginBottom: 14 }}>
-                <div><strong>Method:</strong> ε ~ N(0, σ²) added to L2-normalised embeddings</div>
-                <div><strong>Best σ:</strong> 0.10 · Grid: {'[0, 0.01, 0.05, 0.10, 0.20, 0.30, 0.50]'}</div>
-                <div><strong>Metrics:</strong> SNR, cosine drift, attacker AUC reduction</div>
-                <div><strong>Reference:</strong> Mirjalili et al. (2020 IEEE TIP), Dwork et al. (2014)</div>
+                <div><strong>Method:</strong> isotropic noise of expected norm σ added to unit embeddings, then re-normalised</div>
+                <div><strong>σ:</strong> {s.noise_sigma ?? '—'}{s.sigma_grid?.length ? ` · sweep σ ∈ {${s.sigma_grid.join(', ')}}` : ''}</div>
+                <div><strong>Metrics:</strong> verification TAR@FAR, fresh-probe AUC</div>
+                <div><strong>Note:</strong> heuristic baseline; not differential privacy</div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {comparison.map(r => (
@@ -170,7 +172,7 @@ export default function MitigationPage() {
                     <div style={{ fontSize: 18, fontWeight: 800, color: '#6d28d9' }}>
                       ↓{r.noise_reduction_pct?.toFixed(1)}%
                     </div>
-                    <div style={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>AUC reduction</div>
+                    <div style={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>above-chance AUC removed</div>
                   </div>
                 ))}
               </div>
@@ -181,21 +183,19 @@ export default function MitigationPage() {
         {/* ── KPI Row ─────────────────────────── */}
         <div className="metrics-grid" style={{ marginBottom: 20 }}>
           {[
-            { icon: '📉', label: 'Avg Adv Reduction',  value: `${avgAdv.toFixed(1)}%`,   sub: 'Adversarial method',       cls: 'green', bg: '#f0fdf4', iconBg: '#dcfce7' },
-            { icon: '💨', label: 'Avg Noise Reduction', value: `${avgNoise.toFixed(1)}%`, sub: 'Noise injection',           cls: '',      bg: '#fff',   iconBg: '#f1f5f9' },
-            { icon: '🎯', label: 'Identity Utility',
-              value: tarFar?.mean_genuine_similarity != null
-                ? `${(tarFar.mean_genuine_similarity * 100).toFixed(1)}%`
-                : '—',
-              sub: 'Mean genuine cos. similarity', cls: 'blue', bg: '#eff6ff', iconBg: '#dbeafe',
-            },
-            ...(tarFarEntries.slice(0, 3).map(({ metric, value }) => ({
-              icon: '✅', label: metric, value: value.toFixed(3),
-              sub: 'Sanitised embeddings', cls: 'green', bg: '#f0fdf4', iconBg: '#dcfce7',
-            }))),
+            ...[['baseline', 'Baseline'], ['leace', 'LEACE'], ['adversarial', 'GRL'], ['noise', 'Noise']].map(([k, name]) => {
+              const u = mitig?.utility?.[k]?.[mitig?.utility?.metric];
+              return {
+                icon: '', label: `${name}: ${mitig?.utility?.metric || 'TAR@FAR'}`,
+                value: u == null ? '—' : u.toFixed(3),
+                sub: 'Verification on test identities', cls: k === 'baseline' ? '' : 'blue', bg: '#fff', iconBg: '#f1f5f9',
+              };
+            }),
+            { icon: '', label: 'Above-chance AUC removed (GRL)', value: `${avgAdv.toFixed(1)}%`, sub: 'Mean over attributes', cls: 'green', bg: '#f0fdf4', iconBg: '#dcfce7' },
+            { icon: '', label: 'Above-chance AUC removed (noise)', value: `${avgNoise.toFixed(1)}%`, sub: 'Mean over attributes', cls: '', bg: '#fff', iconBg: '#f1f5f9' },
           ].map(({ icon, label, value, sub, cls, bg, iconBg }) => (
             <div key={label} className="metric-card" style={{ background: bg }}>
-              <div className="metric-icon-wrap" style={{ background: iconBg }}>{icon}</div>
+              {icon && <div className="metric-icon-wrap" style={{ background: iconBg }}>{icon}</div>}
               <div className={`metric-value ${cls}`}>{value}</div>
               <div className="metric-label">{label}</div>
               <div className="metric-sub">{sub}</div>
@@ -220,6 +220,7 @@ export default function MitigationPage() {
                 <ReferenceLine y={0.5}  stroke="#e2e8f0" strokeDasharray="4" />
                 <ReferenceLine y={0.75} stroke="#fde68a" strokeDasharray="3" />
                 <Bar dataKey="Baseline"    fill="#dc2626" radius={[4,4,0,0]} maxBarSize={38} />
+                <Bar dataKey="LEACE"       fill="#16a34a" radius={[4,4,0,0]} maxBarSize={38} />
                 <Bar dataKey="Adversarial" fill="#2563eb" radius={[4,4,0,0]} maxBarSize={38} />
                 <Bar dataKey="Noise"       fill="#7c3aed" radius={[4,4,0,0]} maxBarSize={38} />
               </BarChart>
@@ -271,7 +272,7 @@ export default function MitigationPage() {
           <div className="grid-2" style={{ marginBottom: 20 }}>
             <div className="card">
               <div className="card-header">
-                <div className="card-title">Privacy–Utility Pareto Frontier</div>
+                <div className="card-title">GRL: leakage vs verification over λ</div>
                 <span style={{ fontSize: 11, color: '#94a3b8' }}>Adversarial λ-sweep · {advSweep.length} points</span>
               </div>
               <div className="card-body">
@@ -284,7 +285,7 @@ export default function MitigationPage() {
                       label={{ value: 'Leakage ↓ better', position: 'insideBottomRight', offset: -5, fill: '#94a3b8', fontSize: 10 }}
                     />
                     <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }}
-                      label={{ value: 'Identity Utility ↑', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 10 }}
+                      label={{ value: 'TAR@FAR=1e-3 ↑', angle: -90, position: 'insideLeft', fill: '#94a3b8', fontSize: 10 }}
                     />
                     <Tooltip content={<SweepTooltip />} />
                     <Line type="monotone" dataKey="identity_utility" stroke="#2563eb" strokeWidth={2.5}
@@ -322,10 +323,9 @@ export default function MitigationPage() {
         <div className="card card-padded" style={{ background: '#f5f3ff', borderColor: '#ddd6fe' }}>
           <div className="section-label" style={{ color: '#6d28d9' }}>Methodology References</div>
           <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
-            🔸 Ganin &amp; Lempitsky (2015) <em>Unsupervised Domain Adaptation by Backpropagation</em>, ICML — Gradient Reversal Layer<br />
-            🔸 Morales et al. (2020) <em>SensitiveNets</em>, IEEE TPAMI — Adversarial Attribute Suppression in Face Embeddings<br />
-            🔸 Mirjalili et al. (2020) <em>PrivacyNet</em>, IEEE TIP — Semi-Adversarial Networks for Attribute Obfuscation<br />
-            🔸 Dwork et al. (2014) <em>Algorithmic Foundations of Differential Privacy</em> — Noise Injection Theoretical Framework
+            Ganin &amp; Lempitsky (2015) <em>Unsupervised Domain Adaptation by Backpropagation</em>, ICML — Gradient Reversal Layer<br />
+            Morales et al. (2021) <em>SensitiveNets</em>, IEEE TPAMI — Adversarial Attribute Suppression in Face Embeddings<br />
+            Mirjalili et al. (2020) <em>PrivacyNet</em>, IEEE TIP — Semi-Adversarial Networks for Attribute Obfuscation<br />
           </div>
         </div>
       </div>

@@ -1,125 +1,294 @@
 {
-  "model_card_version": "1.0",
-  "framework": "AI Privacy Intelligence Framework",
-  "reference": "IEEE TPAMI / TIFS / ICCV 2021",
+  "model_card_version": "2.0",
+  "framework": "ObscuraAI",
+  "format_note": "Structure follows Mitchell et al. (2019), 'Model Cards for Model Reporting', FAT*.",
   "dataset": {
-    "name": "Synthetic CelebA-like Dataset",
+    "name": "ObscuraAI synthetic testbed",
+    "synthetic": true,
     "n_samples": 12000,
+    "n_identities": 1500,
     "embedding_dim": 512,
+    "a_lin": 0.03,
+    "a_nl": 0.12,
+    "sigma_intra": 1.2,
+    "identity_dim": 64,
+    "seed": 42,
     "attributes": [
       "gender",
       "age_group",
       "ethnicity"
-    ],
-    "source": "Synthetically generated with realistic attribute correlations",
-    "reference": "Wang et al. (2019) Race Faces in the Wild, ICCVW"
+    ]
+  },
+  "evaluation_protocol": {
+    "split": "identity-disjoint train/test",
+    "probes": "logistic regression + 2-layer MLP, trained on (sanitised) train, evaluated on test",
+    "leakage_score": "(AUC - 0.5) / 0.5",
+    "utility": "verification TAR@FAR on test identities, cosine similarity"
   },
   "privacy_analysis": {
     "baseline": {
       "gender": {
-        "lr_auc": 1.0,
-        "mlp_auc": 1.0,
-        "best_auc": 1.0,
-        "leakage_score": 0.9999999800000003,
-        "mutual_info": 0.26577154710133233,
+        "lr_auc": 0.9999024971941638,
+        "mlp_auc": 0.9996959175084176,
+        "best_auc": 0.9999024971941638,
+        "leakage_score": 0.9998049943883276,
         "risk_level": "CRITICAL",
-        "accuracy": 1.0,
-        "balanced_accuracy": 1.0
+        "balanced_accuracy": 0.9951178451178451
       },
       "age_group": {
-        "lr_auc": 1.0,
-        "mlp_auc": 1.0,
-        "best_auc": 1.0,
-        "leakage_score": 0.9999999866666668,
-        "mutual_info": 0.35629316248770987,
+        "lr_auc": 0.9560523689640159,
+        "mlp_auc": 0.9507444341221621,
+        "best_auc": 0.9560523689640159,
+        "leakage_score": 0.9121047379280318,
         "risk_level": "CRITICAL",
-        "accuracy": 1.0,
-        "balanced_accuracy": 1.0
+        "balanced_accuracy": 0.6051798396420789
       },
       "ethnicity": {
-        "lr_auc": 1.0,
-        "mlp_auc": 1.0,
-        "best_auc": 1.0,
-        "leakage_score": 0.9999999875000001,
-        "mutual_info": 0.4635190146315679,
+        "lr_auc": 0.9503380119132272,
+        "mlp_auc": 0.9763958179404428,
+        "best_auc": 0.9763958179404428,
+        "leakage_score": 0.9527916358808857,
         "risk_level": "CRITICAL",
-        "accuracy": 1.0,
-        "balanced_accuracy": 1.0
+        "balanced_accuracy": 0.7826661851885288
       },
       "aggregate": {
-        "mean_auc": 1.0,
-        "max_auc": 1.0,
-        "mean_leakage_score": 0.9999999847222224,
-        "max_leakage_score": 0.9999999875000001
+        "mean_auc": 0.9774502280328742,
+        "max_auc": 0.9999024971941638,
+        "mean_leakage_score": 0.9549004560657485,
+        "max_leakage_score": 0.9998049943883276
       }
     },
     "overall_risk": "CRITICAL",
-    "mean_leakage_score": 0.9999999847222224
+    "mean_leakage_score": 0.9549004560657485
   },
   "mitigation": {
     "techniques_applied": [
-      "adversarial_disentanglement",
-      "gaussian_noise_injection"
+      "leace_linear_erasure",
+      "adversarial_grl",
+      "gaussian_noise"
     ],
     "comparison_table": [
       {
         "attribute": "gender",
-        "baseline_auc": 1.0,
-        "adv_auc": 1.0,
-        "noise_auc": 1.0,
-        "adv_reduction": 0.0,
-        "noise_reduction": 0.0,
-        "adv_reduction_pct": 0.0,
-        "noise_reduction_pct": 0.0,
+        "baseline_auc": 0.9999,
         "baseline_risk": "CRITICAL",
+        "leace_auc": 0.5208,
+        "leace_lr_auc": 0.4902,
+        "leace_mlp_auc": 0.5208,
+        "leace_reduction": 0.4791,
+        "leace_reduction_pct": 95.8,
+        "leace_risk": "NEGLIGIBLE",
+        "adv_auc": 0.9993,
+        "adv_lr_auc": 0.9993,
+        "adv_mlp_auc": 0.9957,
+        "adv_reduction": 0.0006,
+        "adv_reduction_pct": 0.1,
         "adv_risk": "CRITICAL",
-        "noise_risk": "CRITICAL"
+        "noise_auc": 0.8983,
+        "noise_lr_auc": 0.8983,
+        "noise_mlp_auc": 0.8913,
+        "noise_reduction": 0.1016,
+        "noise_reduction_pct": 20.3,
+        "noise_risk": "HIGH"
       },
       {
         "attribute": "age_group",
-        "baseline_auc": 1.0,
-        "adv_auc": 1.0,
-        "noise_auc": 1.0,
-        "adv_reduction": 0.0,
-        "noise_reduction": 0.0,
-        "adv_reduction_pct": 0.0,
-        "noise_reduction_pct": 0.0,
+        "baseline_auc": 0.9561,
         "baseline_risk": "CRITICAL",
+        "leace_auc": 0.8009,
+        "leace_lr_auc": 0.5167,
+        "leace_mlp_auc": 0.8009,
+        "leace_reduction": 0.1552,
+        "leace_reduction_pct": 34.0,
+        "leace_risk": "HIGH",
+        "adv_auc": 0.9344,
+        "adv_lr_auc": 0.9344,
+        "adv_mlp_auc": 0.8786,
+        "adv_reduction": 0.0216,
+        "adv_reduction_pct": 4.7,
         "adv_risk": "CRITICAL",
-        "noise_risk": "CRITICAL"
+        "noise_auc": 0.7562,
+        "noise_lr_auc": 0.7562,
+        "noise_mlp_auc": 0.7311,
+        "noise_reduction": 0.1999,
+        "noise_reduction_pct": 43.8,
+        "noise_risk": "HIGH"
       },
       {
         "attribute": "ethnicity",
-        "baseline_auc": 1.0,
-        "adv_auc": 1.0,
-        "noise_auc": 1.0,
-        "adv_reduction": 0.0,
-        "noise_reduction": 0.0,
-        "adv_reduction_pct": 0.0,
-        "noise_reduction_pct": 0.0,
+        "baseline_auc": 0.9764,
         "baseline_risk": "CRITICAL",
+        "leace_auc": 0.7965,
+        "leace_lr_auc": 0.472,
+        "leace_mlp_auc": 0.7965,
+        "leace_reduction": 0.1799,
+        "leace_reduction_pct": 37.8,
+        "leace_risk": "HIGH",
+        "adv_auc": 0.9377,
+        "adv_lr_auc": 0.9377,
+        "adv_mlp_auc": 0.9333,
+        "adv_reduction": 0.0387,
+        "adv_reduction_pct": 8.1,
         "adv_risk": "CRITICAL",
-        "noise_risk": "CRITICAL"
+        "noise_auc": 0.7941,
+        "noise_lr_auc": 0.7941,
+        "noise_mlp_auc": 0.7856,
+        "noise_reduction": 0.1822,
+        "noise_reduction_pct": 38.3,
+        "noise_risk": "HIGH"
       }
     ],
-    "adversarial_lambda": 0.8,
-    "noise_sigma_best": 0.1
-  },
-  "utility": {
-    "note": "TAR@FAR requires paired identity data; using cosine similarity proxy."
+    "utility": {
+      "metric": "TAR@FAR=0.001",
+      "baseline": {
+        "TAR@FAR=0.001": 0.8620238095238095,
+        "TAR@FAR=0.01": 0.9748809523809524,
+        "n_genuine": 8400,
+        "n_impostor": 200000,
+        "mean_genuine_similarity": 0.42944490909576416,
+        "mean_impostor_similarity": 0.0012338771484792233,
+        "identity_utility": 0.8620238095238095
+      },
+      "leace": {
+        "TAR@FAR=0.001": 0.8417857142857142,
+        "TAR@FAR=0.01": 0.9710714285714286,
+        "n_genuine": 8400,
+        "n_impostor": 200000,
+        "mean_genuine_similarity": 0.42379769682884216,
+        "mean_impostor_similarity": 0.0009409443009644747,
+        "identity_utility": 0.8417857142857142
+      },
+      "adversarial": {
+        "TAR@FAR=0.001": 0.8463095238095238,
+        "TAR@FAR=0.01": 0.9702380952380952,
+        "n_genuine": 8400,
+        "n_impostor": 200000,
+        "mean_genuine_similarity": 0.4643995761871338,
+        "mean_impostor_similarity": 0.005846743006259203,
+        "identity_utility": 0.8463095238095238
+      },
+      "noise": {
+        "TAR@FAR=0.001": 0.5855952380952381,
+        "TAR@FAR=0.01": 0.8511904761904762,
+        "n_genuine": 8400,
+        "n_impostor": 200000,
+        "mean_genuine_similarity": 0.2149333506822586,
+        "mean_impostor_similarity": 0.0005278621683828533,
+        "identity_utility": 0.5855952380952381
+      }
+    }
   },
   "fairness": {
-    "per_group_leakage": {},
-    "max_demographic_disparity": 0.0,
-    "fairness_gap": 0.0,
-    "n_groups_analyzed": 0
+    "group_attribute": "ethnicity",
+    "per_group": {
+      "White": {
+        "n_test": 960,
+        "tar_far": {
+          "TAR@FAR=0.001": 0.8452380952380952,
+          "TAR@FAR=0.01": 0.9738095238095238
+        },
+        "leakage_auc": {
+          "gender": 0.999991199662067,
+          "age_group": 0.9638491070580237
+        }
+      },
+      "Black": {
+        "n_test": 424,
+        "tar_far": {
+          "TAR@FAR=0.001": 0.8679245283018868,
+          "TAR@FAR=0.01": 0.9784366576819407
+        },
+        "leakage_auc": {
+          "gender": 0.999905303030303,
+          "age_group": 0.9620125057234432
+        }
+      },
+      "Asian": {
+        "n_test": 608,
+        "tar_far": {
+          "TAR@FAR=0.001": 0.8444548872180451,
+          "TAR@FAR=0.01": 0.9675751879699248
+        },
+        "leakage_auc": {
+          "gender": 0.9999891493055555,
+          "age_group": 0.9707694889738496
+        }
+      },
+      "Indian": {
+        "n_test": 264,
+        "tar_far": {
+          "TAR@FAR=0.001": 0.8073593073593074,
+          "TAR@FAR=0.01": 0.9751082251082251
+        },
+        "leakage_auc": {
+          "gender": 0.999639423076923,
+          "age_group": 0.9324277811251185
+        }
+      },
+      "Other": {
+        "n_test": 144,
+        "tar_far": {
+          "TAR@FAR=0.001": 0.8273809523809523,
+          "TAR@FAR=0.01": 0.9742063492063492
+        },
+        "leakage_auc": {
+          "gender": 0.9991319444444445,
+          "age_group": 0.9718955408868092
+        }
+      }
+    },
+    "per_group_leakage": {
+      "White": {
+        "mean_leakage": 0.9638403067200907,
+        "max_leakage": 0.9999823993241339
+      },
+      "Black": {
+        "mean_leakage": 0.9619178087537462,
+        "max_leakage": 0.999810606060606
+      },
+      "Asian": {
+        "mean_leakage": 0.9707586382794051,
+        "max_leakage": 0.999978298611111
+      },
+      "Indian": {
+        "mean_leakage": 0.9320672042020415,
+        "max_leakage": 0.999278846153846
+      },
+      "Other": {
+        "mean_leakage": 0.9710274853312537,
+        "max_leakage": 0.9982638888888891
+      }
+    },
+    "verification_gap": 0.010861469712015848,
+    "verification_gap_metric": "TAR@FAR=0.01",
+    "leakage_auc_gap": 0.01948014056460612,
+    "n_groups_analyzed": 5,
+    "max_demographic_disparity": 0.01948014056460612
   },
-  "recommendations": [
-    "CRITICAL: Apply strong adversarial disentanglement (\u03bb\u22651.0) before deployment.",
-    "Ethnicity leakage is high \u2014 consider targeted attribute suppression for this dimension.",
-    "Periodically re-audit after model updates or dataset shifts."
+  "limitations": [
+    "Results on the synthetic testbed validate the pipeline; they are not claims about any deployed face-recognition model.",
+    "Probe AUC is a lower bound on leakage: a stronger attacker may extract more.",
+    "LEACE guarantees removal of linearly decodable information only."
   ],
-  "generated_at": "2026-04-03T09:22:34.166201Z",
+  "recommendations": [
+    "age_group: linear erasure removes linear leakage but an MLP probe still reaches AUC 0.80; non-linear leakage remains.",
+    "ethnicity: linear erasure removes linear leakage but an MLP probe still reaches AUC 0.80; non-linear leakage remains.",
+    "Baseline leakage is CRITICAL (best probe AUC \u2265 0.90): do not release raw embeddings.",
+    "Re-audit after any model update, fine-tuning, or dataset shift."
+  ],
+  "utility": {
+    "TAR@FAR=0.001 \u00b7 baseline": 0.8620238095238095,
+    "TAR@FAR=0.01 \u00b7 baseline": 0.9748809523809524,
+    "TAR@FAR=0.001 \u00b7 leace": 0.8417857142857142,
+    "TAR@FAR=0.01 \u00b7 leace": 0.9710714285714286,
+    "TAR@FAR=0.001 \u00b7 adversarial": 0.8463095238095238,
+    "TAR@FAR=0.01 \u00b7 adversarial": 0.9702380952380952,
+    "TAR@FAR=0.001 \u00b7 noise": 0.5855952380952381,
+    "TAR@FAR=0.01 \u00b7 noise": 0.8511904761904762,
+    "mean_genuine_similarity": 0.42944490909576416
+  },
+  "generated_at": "2026-12-17T20:57:34.585515+00:00",
+  "audit_hash": "6935aed336d0124253abb7d7ff50dde9e850d730c246ef703a3e8678947d4f12",
   "visualizations": {
     "roc_curves": "roc_curves.png",
     "leakage_bars": "leakage_bars.png",
@@ -130,8 +299,8 @@
     "fairness_disparity": "fairness_disparity.png"
   },
   "attribute_narratives": {
-    "gender": "Gender leakage was classified as CRITICAL with AUC=1.000 (LR=1.000, MLP=1.000). After adversarial disentanglement, AUC reduced to 1.000 (\u21930.0% reduction). Leakage score: 1.000 \u2192 1.000.",
-    "age_group": "Age Group leakage was classified as CRITICAL with AUC=1.000 (LR=1.000, MLP=1.000). After adversarial disentanglement, AUC reduced to 1.000 (\u21930.0% reduction). Leakage score: 1.000 \u2192 1.000.",
-    "ethnicity": "Ethnicity leakage was classified as CRITICAL with AUC=1.000 (LR=1.000, MLP=1.000). After adversarial disentanglement, AUC reduced to 1.000 (\u21930.0% reduction). Leakage score: 1.000 \u2192 1.000."
+    "gender": "Gender: best-probe AUC 1.000 (CRITICAL). After LEACE: LR 0.490, MLP 0.521. After GRL: 0.999. After noise: 0.898.",
+    "age_group": "Age Group: best-probe AUC 0.956 (CRITICAL). After LEACE: LR 0.517, MLP 0.801. After GRL: 0.934. After noise: 0.756.",
+    "ethnicity": "Ethnicity: best-probe AUC 0.976 (CRITICAL). After LEACE: LR 0.472, MLP 0.796. After GRL: 0.938. After noise: 0.794."
   }
 }

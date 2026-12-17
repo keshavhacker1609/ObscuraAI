@@ -1,7 +1,7 @@
 """
 Module 3: Visualization Engine
 
-Generates IEEE-publication-quality figures for:
+Generates figures from measured pipeline results for:
   1. ROC curves per attribute (baseline vs. post-mitigation)
   2. Attribute confusion matrices
   3. Utility–Privacy trade-off curves (adversarial + noise)
@@ -67,25 +67,25 @@ def plot_roc_curves(
     """Plot AUC-ROC comparison for each attribute."""
     _setup_style()
     fig, axes = plt.subplots(1, 3, figsize=(16, 5))
-    fig.suptitle("Attribute Inference ROC Curves — Baseline vs. Post-Mitigation", 
+    fig.suptitle("Attribute Inference ROC (measured, best probe) — Baseline vs. LEACE", 
                  fontsize=14, y=1.02, color="#f8fafc", weight="bold")
 
     attrs = list(ATTRIBUTES.keys())
     for ax, attr in zip(axes, attrs):
         color = ATTR_COLORS[attr]
 
-        # Baseline AUC
-        b_auc = audit_baseline.get(attr, {}).get("best_attacker_auc", 0.5)
-        # Generate representative ROC curve from AUC (synthetic ROC from AUC)
-        fpr_b, tpr_b = _synthetic_roc(b_auc)
+        # Measured ROC curves (macro one-vs-rest, best probe), stored by the audit
+        b = audit_baseline.get(attr, {})
+        b_auc = b.get("best_attacker_auc", 0.5)
+        fpr_b, tpr_b = _measured_roc(b)
         ax.plot(fpr_b, tpr_b, color=color, lw=2.5,
                 label=f"Baseline (AUC={b_auc:.3f})")
 
-        if audit_post and attr in audit_post:
+        if audit_post and attr in audit_post and "roc_curve" in audit_post[attr]:
             p_auc = audit_post[attr]["best_attacker_auc"]
-            fpr_p, tpr_p = _synthetic_roc(p_auc)
+            fpr_p, tpr_p = _measured_roc(audit_post[attr])
             ax.plot(fpr_p, tpr_p, color=PALETTE["success"], lw=2.5,
-                    linestyle="--", label=f"Post-Mitigation (AUC={p_auc:.3f})")
+                    linestyle="--", label=f"After LEACE (AUC={p_auc:.3f})")
 
         # Random baseline
         ax.plot([0, 1], [0, 1], ":", color="#475569", lw=1.5, alpha=0.7,
@@ -112,23 +112,11 @@ def plot_roc_curves(
     return str(out)
 
 
-def _synthetic_roc(auc: float, n_pts: int = 200) -> tuple:
-    """
-    Generate a smooth ROC curve consistent with the given AUC.
-    Uses the parametric envelope method.
-    """
-    t = np.linspace(0, 1, n_pts)
-    # Parametric curve: tpr = t^(1/k), fpr = t, with k adjusted to match AUC
-    # AUC ≈ k/(k+1)  → k = AUC/(1-AUC)
-    k = max(0.01, auc / (1 - auc + 1e-8))
-    fpr = t
-    tpr = np.power(t, 1.0 / k)
-    # Add slight noise for realism
-    noise = np.random.randn(n_pts) * 0.012
-    tpr = np.clip(tpr + noise, 0, 1)
-    tpr[0] = 0.0; tpr[-1] = 1.0
-    tpr = np.sort(tpr)
-    return fpr, tpr
+def _measured_roc(res: dict) -> tuple:
+    roc = res.get("roc_curve")
+    if not roc:
+        return np.array([0.0, 1.0]), np.array([0.0, 1.0])
+    return np.array(roc["fpr"]), np.array(roc["tpr"])
 
 
 # ─── 2. Leakage Bar Chart ─────────────────────────────────────────────────────
@@ -264,19 +252,14 @@ def plot_tradeoff_curves(
         cbar.set_label(param_label, color="#94a3b8")
 
         ax.set_xlabel("Mean Leakage Score (↓ better)", color="#94a3b8")
-        ax.set_ylabel("Identity Utility — Cosine Similarity (↑ better)", color="#94a3b8")
+        ax.set_ylabel("Verification TAR@FAR=1e-3 (↑ better)", color="#94a3b8")
         ax.set_title(title)
         ax.grid(True, alpha=0.3)
         ax.set_facecolor("#1e293b")
 
-        # Ideal region
-        ax.axhspan(0.85, 1.0, alpha=0.06, color=PALETTE["success"])
-        ax.axvspan(0.0, 0.2,  alpha=0.06, color=PALETTE["success"])
-        ax.text(0.02, 0.92, "Ideal Region", transform=ax.transAxes,
-                fontsize=8, color=PALETTE["success"], alpha=0.8)
 
     _plot_sweep(ax1, adv_sweep, "lambda", "λ",
-                PALETTE["primary"], "Adversarial Disentanglement (λ-sweep)")
+                PALETTE["primary"], "Adversarial GRL (λ sweep)")
     _plot_sweep(ax2, noise_sweep, "sigma", "σ",
                 PALETTE["accent"],  "Gaussian Noise Injection (σ-sweep)")
 
@@ -305,35 +288,28 @@ def plot_before_after(
     attrs = [r["attribute"] for r in comparison]
     n = len(attrs)
     x = np.arange(n)
-    w = 0.25
+    w = 0.2
+    from ml_engine.config import ADV_LAMBDA, NOISE_SIGMA
 
-    baseline_aucs = [r["baseline_auc"] for r in comparison]
-    adv_aucs      = [r["adv_auc"]      for r in comparison]
-    noise_aucs    = [r["noise_auc"]    for r in comparison]
-
-    ax.bar(x - w,   baseline_aucs, w, label="Baseline",
-           color=PALETTE["danger"],   alpha=0.85)
-    ax.bar(x,       adv_aucs,      w, label="Adversarial (λ=0.8)",
-           color=PALETTE["primary"], alpha=0.85)
-    ax.bar(x + w,   noise_aucs,    w, label="Noise (σ=0.1)",
-           color=PALETTE["accent"],  alpha=0.85)
+    series = [
+        ("Baseline", "baseline_auc", PALETTE["danger"]),
+        ("LEACE", "leace_auc", PALETTE["success"]),
+        (f"GRL (λ={ADV_LAMBDA:g})", "adv_auc", PALETTE["primary"]),
+        (f"Noise (σ={NOISE_SIGMA:g})", "noise_auc", PALETTE["accent"]),
+    ]
+    for i, (label, key, col) in enumerate(series):
+        vals = [r.get(key, np.nan) for r in comparison]
+        ax.bar(x + (i - 1.5) * w, vals, w, label=label, color=col, alpha=0.85)
 
     ax.axhline(0.5, color="#475569", linestyle=":", lw=1.5, label="Chance")
     ax.set_xticks(x)
     ax.set_xticklabels([a.replace("_", "\n").title() for a in attrs])
-    ax.set_ylabel("AUC-ROC")
+    ax.set_ylabel("Best-probe AUC (LR or MLP)")
     ax.set_ylim(0.3, 1.05)
     ax.legend(fontsize=9, facecolor="#1e293b", edgecolor="#334155")
     ax.grid(axis="y", alpha=0.3)
     ax.set_facecolor("#1e293b")
 
-    # Reduction annotations
-    for i, row in enumerate(comparison):
-        ax.annotate(
-            f"↓{row['adv_reduction_pct']:.1f}%",
-            xy=(x[i], adv_aucs[i] + 0.01),
-            ha="center", va="bottom", fontsize=8, color=PALETTE["success"]
-        )
 
     plt.tight_layout()
     out = PLOTS_DIR / f"{name}.png"
@@ -465,15 +441,15 @@ def plot_training_history(
         return ""
     _setup_style()
     fig, ax = plt.subplots(figsize=(10, 4))
-    fig.suptitle("Adversarial Disentanglement — Training Loss Curves",
+    fig.suptitle("Adversarial GRL — Training Loss Curves",
                  fontsize=14, color="#f8fafc", weight="bold")
 
     epochs = range(1, len(history["total_loss"]) + 1)
     ax.plot(epochs, history["total_loss"],     color=PALETTE["primary"],  lw=2, label="Total Loss")
-    ax.plot(epochs, history["identity_loss"],  color=PALETTE["success"],  lw=1.5, linestyle="--",
-            label="Identity Loss (Cosine)")
+    ax.plot(epochs, history["similarity_loss"], color=PALETTE["success"], lw=1.5, linestyle="--",
+            label="Similarity-preservation loss")
     ax.plot(epochs, history["attr_loss"],      color=PALETTE["danger"],   lw=1.5, linestyle=":",
-            label="Attribute Adversarial Loss")
+            label="Discriminator CE (high = adversary fooled)")
 
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Loss")

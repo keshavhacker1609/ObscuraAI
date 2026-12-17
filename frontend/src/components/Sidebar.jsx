@@ -16,10 +16,10 @@ export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">
-        <div className="sidebar-logo-icon">🔐</div>
+        <div className="sidebar-logo-icon">O</div>
         <div>
           <div className="sidebar-logo-title">ObscuraAI</div>
-          <div className="sidebar-logo-sub">Privacy Intelligence v2.1</div>
+          <div className="sidebar-logo-sub">Face-embedding privacy audit</div>
         </div>
       </div>
 
@@ -40,8 +40,7 @@ export default function Sidebar() {
 
       <div className="sidebar-footer">
         <div style={{ fontWeight: 700, color: '#334155', fontSize: 12 }}>ObscuraAI</div>
-        <div style={{ marginTop: 2 }}>IEEE TPAMI · ICCV · TIFS</div>
-        <div style={{ marginTop: 2, fontSize: 10 }}>GRL · MLP · SHA-256</div>
+        <div style={{ marginTop: 2 }}>Audit · Mitigate · Report</div>
         <div className="sidebar-footer-badge">
           <MdCircle style={{ fontSize: 7 }} /> API Live
         </div>

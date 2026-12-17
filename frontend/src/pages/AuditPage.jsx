@@ -75,7 +75,7 @@ export default function AuditPage() {
       <div className="page-content">
         <div className="card">
           <div className="empty-state">
-            <div className="empty-state-icon">🔍</div>
+            <div className="empty-state-icon"></div>
             <h3>No Audit Results</h3>
             <p>Return to the dashboard and run the pipeline first.</p>
           </div>
@@ -138,7 +138,7 @@ export default function AuditPage() {
           background: summary?.overall_risk === 'CRITICAL' ? '#fff5f5' : '#f0fdf4',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-            <div style={{ fontSize: 36 }}>🛡️</div>
+            <div style={{ fontSize: 36 }}></div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
                 Overall Privacy Risk Assessment
@@ -385,13 +385,13 @@ export default function AuditPage() {
         <div className="card card-padded" style={{ background: '#eff6ff', borderColor: '#dbeafe' }}>
           <div className="section-label" style={{ color: '#1d4ed8' }}>Interpretation Guide</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 32px', fontSize: 13, color: '#334155', lineHeight: 1.7 }}>
-            <div>🔴 <strong>AUC &gt; 0.90 (CRITICAL)</strong> — Strong linear separability in embedding space</div>
-            <div>🟡 <strong>AUC &gt; 0.75 (HIGH)</strong> — Non-trivial leakage; adversarial mitigation required</div>
-            <div>🔵 <strong>AUC &gt; 0.60 (MEDIUM)</strong> — Moderate; noise injection may suffice</div>
-            <div>🟢 <strong>AUC ≈ 0.50 (NEGLIGIBLE)</strong> — Near-random; attribute information suppressed</div>
+            <div><strong>AUC ≥ 0.90 (CRITICAL)</strong> — attribute is almost fully recoverable</div>
+            <div><strong>AUC ≥ 0.75 (HIGH)</strong> — substantial leakage</div>
+            <div><strong>AUC ≥ 0.60 (MEDIUM)</strong> — moderate leakage</div>
+            <div><strong>AUC ≈ 0.50 (NEGLIGIBLE)</strong> — probes are near chance</div>
           </div>
           <div style={{ marginTop: 10, fontSize: 11.5, color: '#64748b', fontStyle: 'italic' }}>
-            Ref: Morales et al. (2020) "SensitiveNets", IEEE TPAMI · Terhorst et al. (2021) "Comprehensive Study of Face Recognition Biases", IEEE TIFS
+            Protocol: identity-disjoint split · fresh LR + MLP probes · macro one-vs-rest AUC (0.5 = chance). Ref: Morales et al. (2021) "SensitiveNets", IEEE TPAMI
           </div>
         </div>
       </div>

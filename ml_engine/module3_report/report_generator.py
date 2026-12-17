@@ -1,15 +1,17 @@
 """
-Module 3: Report Generator
+Module 3: Report generator.
 
-Produces the IEEE model card–style privacy report in JSON format,
-including SHA-256 cryptographic signatures over the audit artifacts.
+Builds a JSON model card (structure after Mitchell et al., 2019) and a SHA-256
+digest of the core results. The digest lets anyone holding the published hash
+detect later edits to those results; it is not a signature and does not prove
+who produced them.
 """
 
 import hashlib
 import json
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from ml_engine.config import RESULTS_DIR, ATTRIBUTES
@@ -44,23 +46,15 @@ def generate_full_report(
     save: bool = True,
 ) -> dict:
     """
-    Assemble the complete privacy report with cryptographic audit hash.
+    Assemble the model card and a SHA-256 digest of the core results.
 
     Returns
     -------
-    Full report dict (IEEE model card format) with `audit_hash` field.
+    Model card dict with an `audit_hash` (results digest) field.
     """
     if dataset_info is None:
-        dataset_info = {
-            "name":       "Synthetic CelebA-like Dataset",
-            "n_samples":  12000,
-            "embedding_dim": 512,
-            "attributes": list(ATTRIBUTES.keys()),
-            "source":     "Synthetically generated with realistic attribute correlations",
-            "reference":  "Wang et al. (2019) Race Faces in the Wild, ICCVW",
-        }
-
-    audit_post_adv = mitigation_results.get("adv_results", {})
+        dataset_info = {"name": "unspecified"}
+    dataset_info = {**dataset_info, "attributes": list(ATTRIBUTES.keys())}
 
     model_card = build_model_card(
         dataset_info=dataset_info,
@@ -69,8 +63,8 @@ def generate_full_report(
         fairness_results=fairness_results,
     )
 
-    # ── Cryptographic audit hash ──────────────────────────────────────────────
-    # Hash covers the core audit + mitigation data only (not timestamps/plots)
+    # ── Results digest ────────────────────────────────────────────────────────
+    # Covers the core audit + mitigation data only (not timestamps/plots)
     audit_payload = {
         "baseline_summary": audit_baseline.get("__summary__", {}),
         "comparison":       mitigation_results.get("comparison", []),
@@ -79,12 +73,23 @@ def generate_full_report(
     }
     audit_hash = _sha256_report(audit_payload)
 
-    model_card["generated_at"]    = datetime.utcnow().isoformat() + "Z"
+    # Flat utility view for the dashboard: "TAR@FAR=0.001 · leace" -> value
+    util = mitigation_results.get("utility", {})
+    flat = {}
+    for method in ("baseline", "leace", "adversarial", "noise"):
+        for k, v in (util.get(method) or {}).items():
+            if k.startswith("TAR@"):
+                flat[f"{k} · {method}"] = v
+    if util.get("baseline"):
+        flat["mean_genuine_similarity"] = util["baseline"].get("mean_genuine_similarity")
+    model_card["utility"] = flat
+
+    model_card["generated_at"]    = datetime.now(timezone.utc).isoformat()
     model_card["audit_hash"]       = audit_hash
     model_card["visualizations"]   = {
         k: str(Path(v).name) for k, v in plot_paths.items() if v
     }
-    model_card["attribute_narratives"] = _generate_narratives(audit_baseline, audit_post_adv)
+    model_card["attribute_narratives"] = _generate_narratives(mitigation_results.get("comparison", []))
 
     if save:
         out = RESULTS_DIR / "model_card.json"
@@ -95,30 +100,16 @@ def generate_full_report(
     return model_card
 
 
-def _generate_narratives(baseline: dict, post: dict) -> dict:
-    narratives = {}
-    for attr in ATTRIBUTES:
-        if attr not in baseline:
-            continue
-        b   = baseline[attr]
-        p   = post.get(attr, {})
-
-        b_auc     = b["best_attacker_auc"]
-        p_auc     = p.get("best_attacker_auc", b_auc)
-        reduction = (b_auc - p_auc) / (b_auc + 1e-8) * 100
-        risk      = b["risk_level"]
-        label     = attr.replace("_", " ").title()
-
-        narratives[attr] = (
-            f"{label} leakage classified as {risk} with AUC={b_auc:.3f} "
-            f"(LR={b['logistic_regression']['auc_roc']:.3f}, "
-            f"MLP={b['mlp']['auc_roc']:.3f}). "
-            f"After adversarial disentanglement, AUC reduced to {p_auc:.3f} "
-            f"(↓{reduction:.1f}% reduction). "
-            f"Leakage score: {b['best_leakage_score']:.3f} → "
-            f"{p.get('best_leakage_score', b['best_leakage_score']):.3f}."
+def _generate_narratives(comparison: list) -> dict:
+    out = {}
+    for r in comparison:
+        label = r["attribute"].replace("_", " ").title()
+        out[r["attribute"]] = (
+            f"{label}: best-probe AUC {r['baseline_auc']:.3f} ({r['baseline_risk']}). "
+            f"After LEACE: LR {r['leace_lr_auc']:.3f}, MLP {r['leace_mlp_auc']:.3f}. "
+            f"After GRL: {r['adv_auc']:.3f}. After noise: {r['noise_auc']:.3f}."
         )
-    return narratives
+    return out
 
 
 def _save_json(data: dict, path: Path):

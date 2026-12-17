@@ -18,7 +18,7 @@ const CustomTooltip = ({ active, payload, xKey, yKey }) => {
 export default function TradeoffChart({ data = [], xKey, yKey, color = '#6366f1', label }) {
   if (!data.length) return (
     <div className="empty-state" style={{ padding: 30 }}>
-      <div className="empty-state-icon">📊</div>
+      <div className="empty-state-icon"></div>
       <p>No sweep data yet. Run the pipeline with sweep enabled.</p>
     </div>
   );

@@ -1,6 +1,87 @@
 {
-  "per_group_leakage": {},
-  "max_demographic_disparity": 0.0,
-  "fairness_gap": 0.0,
-  "n_groups_analyzed": 0
+  "group_attribute": "ethnicity",
+  "per_group": {
+    "White": {
+      "n_test": 960,
+      "tar_far": {
+        "TAR@FAR=0.001": 0.8452380952380952,
+        "TAR@FAR=0.01": 0.9738095238095238
+      },
+      "leakage_auc": {
+        "gender": 0.999991199662067,
+        "age_group": 0.9638491070580237
+      }
+    },
+    "Black": {
+      "n_test": 424,
+      "tar_far": {
+        "TAR@FAR=0.001": 0.8679245283018868,
+        "TAR@FAR=0.01": 0.9784366576819407
+      },
+      "leakage_auc": {
+        "gender": 0.999905303030303,
+        "age_group": 0.9620125057234432
+      }
+    },
+    "Asian": {
+      "n_test": 608,
+      "tar_far": {
+        "TAR@FAR=0.001": 0.8444548872180451,
+        "TAR@FAR=0.01": 0.9675751879699248
+      },
+      "leakage_auc": {
+        "gender": 0.9999891493055555,
+        "age_group": 0.9707694889738496
+      }
+    },
+    "Indian": {
+      "n_test": 264,
+      "tar_far": {
+        "TAR@FAR=0.001": 0.8073593073593074,
+        "TAR@FAR=0.01": 0.9751082251082251
+      },
+      "leakage_auc": {
+        "gender": 0.999639423076923,
+        "age_group": 0.9324277811251185
+      }
+    },
+    "Other": {
+      "n_test": 144,
+      "tar_far": {
+        "TAR@FAR=0.001": 0.8273809523809523,
+        "TAR@FAR=0.01": 0.9742063492063492
+      },
+      "leakage_auc": {
+        "gender": 0.9991319444444445,
+        "age_group": 0.9718955408868092
+      }
+    }
+  },
+  "per_group_leakage": {
+    "White": {
+      "mean_leakage": 0.9638403067200907,
+      "max_leakage": 0.9999823993241339
+    },
+    "Black": {
+      "mean_leakage": 0.9619178087537462,
+      "max_leakage": 0.999810606060606
+    },
+    "Asian": {
+      "mean_leakage": 0.9707586382794051,
+      "max_leakage": 0.999978298611111
+    },
+    "Indian": {
+      "mean_leakage": 0.9320672042020415,
+      "max_leakage": 0.999278846153846
+    },
+    "Other": {
+      "mean_leakage": 0.9710274853312537,
+      "max_leakage": 0.9982638888888891
+    }
+  },
+  "verification_gap": 0.010861469712015848,
+  "verification_gap_metric": "TAR@FAR=0.01",
+  "leakage_auc_gap": 0.01948014056460612,
+  "n_groups_analyzed": 5,
+  "max_demographic_disparity": 0.01948014056460612
 }

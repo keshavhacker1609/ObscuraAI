@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import Badge from '../components/Badge';
 import {
   MdPlayArrow, MdRefresh, MdArrowForward,
-  MdAnalytics, MdSecurity, MdAssessment, MdSearch, MdTune, MdFlash
+  MdAnalytics, MdSecurity, MdAssessment, MdSearch, MdTune, MdFlashOn
 } from 'react-icons/md';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -55,16 +55,16 @@ function PipelineBanner({ status, onRun, loading }) {
         >
           {status?.status === 'running'
             ? <><MdRefresh /> Running…</>
-            : <><MdPlayArrow /> Deep Run Pipeline</>}
+            : <><MdPlayArrow /> Run pipeline</>}
         </button>
         <button
           className="btn btn-secondary btn-sm"
           onClick={() => onRun(false)}
           disabled={loading || status?.status === 'running'}
           id="fast-pipeline-btn"
-          title="Skips λ/σ sweep — runs in ~45 s. Ideal for demos."
+          title="Skips the λ and σ sweeps"
         >
-          <MdFlash /> Fast Demo
+          <MdFlashOn /> Run without sweeps
         </button>
       </div>
     </div>
@@ -104,8 +104,8 @@ export default function Dashboard() {
       const { data } = await axios.post(`${API}/pipeline/run?dataset=synthetic&sweep=${deepSweep}`);
       toast.success(
         deepSweep
-          ? `Deep pipeline started (Run #${data.run_id || '?'}). ~3–5 min.`
-          : `Fast pipeline started (Run #${data.run_id || '?'}). ~45 s.`
+          ? `Pipeline started (run ${data.run_id || '?'}).`
+          : `Pipeline started without sweeps (run ${data.run_id || '?'}).`
       );
     } catch { toast.error('Could not start pipeline. Is the backend running?'); }
     setLoading(false);
@@ -113,6 +113,9 @@ export default function Dashboard() {
 
   const ov       = overview?.data || overview || {};
   const attrs    = auditSum?.attributes || {};
+  const ds       = ov.dataset || {};
+  const fmtNum   = v => (v == null || Number.isNaN(v) ? '—' : Number(v).toFixed(3));
+  const fmtPct   = v => (v == null || Number.isNaN(v) ? '—' : `${Number(v).toFixed(1)}%`);
   const hasData  = ov.overall_risk && ov.overall_risk !== 'UNKNOWN';
 
   const barData = ['gender', 'age_group', 'ethnicity'].map(a => ({
@@ -129,19 +132,23 @@ export default function Dashboard() {
           ObscuraAI <span style={{ color: '#cbd5e1' }}>›</span> <strong>Overview Dashboard</strong>
         </div>
         <div className="topbar-right">
-          <span className="topbar-badge">12k Synthetic Embeddings</span>
-          <span className="topbar-badge">3 Attributes Monitored</span>
-          <span className="topbar-badge">512-dim Embeddings</span>
+          {ds.n_samples != null && (
+            <span className="topbar-badge">
+              {ds.n_samples.toLocaleString()} {ds.synthetic ? 'synthetic ' : ''}embeddings
+            </span>
+          )}
+          {ds.embedding_dim != null && <span className="topbar-badge">{ds.embedding_dim}-d</span>}
+          {ds.attributes?.length > 0 && <span className="topbar-badge">{ds.attributes.length} attributes</span>}
         </div>
       </div>
 
       <div className="page-content">
         {/* ── Header ─────────────────────────────── */}
         <div className="page-header" style={{ marginTop: 8 }}>
-          <div className="module-badge">Adversarial Demographic Leakage Auditing &amp; Mitigation</div>
-          <h1 className="page-title">ObscuraAI — Unified Privacy Dashboard</h1>
+          <div className="module-badge">Attribute leakage in face embeddings</div>
+          <h1 className="page-title">ObscuraAI overview</h1>
           <p className="page-subtitle">
-            End-to-end pipeline: Synthetic Embeddings → LR+MLP Audit → GRL Mitigation → Fairness → IEEE Model Card
+            Audit with LR and MLP probes, apply LEACE, GRL and noise, re-audit, and report verification accuracy.
           </p>
         </div>
 
@@ -152,15 +159,16 @@ export default function Dashboard() {
           <div className="section-label">Pipeline Architecture</div>
           <div className="pipeline-flow" style={{ flexWrap: 'wrap', gap: 6 }}>
             {[
-              ['📂', 'Dataset Gen', 'Synthetic CelebA-like\nN=12k, D=512'],
-              ['🔍', 'LR+MLP Audit', 'AUC leakage\nattacker models'],
-              ['🎭', 'GRL Disentangle', 'λ-sweep\nadversarial'],
-              ['💨', 'Noise Injection', 'σ-sweep\nGaussian'],
-              ['⚖️', 'Fairness', 'MDD + EOD\nper-group'],
-              ['📋', 'Model Card', 'IEEE report\nSHA-256 signed'],
-            ].map(([icon, step, sub], i, arr) => (
+              ['Load embeddings', 'identity-disjoint split'],
+              ['Audit', 'LR and MLP probes'],
+              ['LEACE', 'linear erasure'],
+              ['GRL', 'adversarial removal'],
+              ['Noise', 'Gaussian baseline'],
+              ['Re-audit', 'fresh probes + TAR@FAR'],
+              ['Report', 'model card'],
+            ].map(([step, sub], i, arr) => (
               <React.Fragment key={step}>
-                <div className="flow-step" title={sub}>{icon} {step}</div>
+                <div className="flow-step" title={sub}>{step}</div>
                 {i < arr.length - 1 && <span className="flow-arrow">→</span>}
               </React.Fragment>
             ))}
@@ -171,40 +179,40 @@ export default function Dashboard() {
         <div className="metrics-grid">
           {[
             {
-              icon: '🎯', label: 'Baseline Leakage', cls: 'red',
+              icon: '', label: 'Baseline Leakage', cls: 'red',
               value: hasData ? `${((ov.mean_leakage_baseline || 0)*100).toFixed(1)}%` : '—',
               sub: 'Pre-mitigation mean', bg: '#fff5f5', iconBg: '#fee2e2',
             },
             {
-              icon: '📉', label: 'Avg AUC Reduction', cls: 'green',
-              value: hasData ? `${(ov.avg_adv_reduction_pct || 0).toFixed(1)}%` : '—',
-              sub: 'Adversarial method', bg: '#f0fdf4', iconBg: '#dcfce7',
+              icon: '', label: 'Leakage removed by LEACE', cls: 'green',
+              value: fmtPct(ov.avg_reduction_pct?.leace),
+              sub: 'Share of above-chance AUC, mean over attributes', bg: '#f0fdf4', iconBg: '#dcfce7',
             },
             {
-              icon: '⚖️', label: 'Fairness MDD', cls: 'amber',
-              value: hasData ? (ov.mdd || 0).toFixed(3) : '—',
-              sub: 'Max demographic disparity', bg: '#fffbeb', iconBg: '#fef3c7',
+              icon: '', label: 'Verification gap', cls: 'amber',
+              value: fmtNum(ov.verification_gap),
+              sub: `Max − min ${ov.verification_gap_metric || 'TAR'} across ethnicity groups`, bg: '#fffbeb', iconBg: '#fef3c7',
             },
             {
-              icon: '🔒', label: 'Overall Risk',
+              icon: '', label: 'Overall risk',
               value: hasData ? ov.overall_risk : '—',
               cls: hasData ? (ov.overall_risk === 'CRITICAL' || ov.overall_risk === 'HIGH' ? 'red' : 'green') : '',
               sub: 'Worst-attribute AUC', bg: '#fff5f5', iconBg: '#fee2e2',
             },
             {
-              icon: '🎭', label: 'Identity Utility',
-              value: hasData && ov.mean_genuine_similarity ? (ov.mean_genuine_similarity * 100).toFixed(1) + '%' : '—',
-              cls: 'blue', sub: 'Genuine cosine similarity', bg: '#eff6ff', iconBg: '#dbeafe',
+              icon: '', label: 'Verification (baseline)',
+              value: fmtNum(ov.utility?.baseline),
+              cls: 'blue', sub: ov.utility_metric || 'TAR@FAR', bg: '#eff6ff', iconBg: '#dbeafe',
             },
             {
-              icon: '📊', label: 'Attributes Audited',
-              value: hasData ? (ov.n_attributes || 3) : '3',
-              cls: 'blue', sub: 'Gender · Age · Ethnicity', bg: '#eff6ff', iconBg: '#dbeafe',
+              icon: '', label: 'Attributes audited',
+              value: hasData && ov.n_attributes != null ? ov.n_attributes : '—',
+              cls: 'blue', sub: (ds.attributes || []).map(a => a.replace('_', ' ')).join(' · '), bg: '#eff6ff', iconBg: '#dbeafe',
             },
           ].map(({ icon, label, value, sub, cls, bg, iconBg }, i) => (
             <motion.div key={label} className="metric-card" style={{ background: bg }}
               initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <div className="metric-icon-wrap" style={{ background: iconBg }}>{icon}</div>
+              {icon && <div className="metric-icon-wrap" style={{ background: iconBg }}>{icon}</div>}
               <div className={`metric-value ${cls}`}>{value}</div>
               <div className="metric-label">{label}</div>
               <div className="metric-sub">{sub}</div>
@@ -218,21 +226,21 @@ export default function Dashboard() {
           {[
             {
               num: 'MODULE 01', name: 'Leakage Auditing', icon: <MdSearch size={16} />,
-              desc: 'LR + MLP attackers on 512-dim face embeddings. Mutual information estimation. AUC-ROC leakage scoring per attribute.',
+              desc: 'Logistic regression and MLP probes try to predict each attribute from the embeddings. Scored by AUC on held-out identities.',
               stat: hasData ? `Best AUC: ${Math.max(...['gender','age_group','ethnicity'].map(a => attrs[a]?.best_auc || 0)).toFixed(3)}` : 'Not run',
               status: hasData ? ov.overall_risk : null,
               path: '/audit', color: '#2563eb',
             },
             {
               num: 'MODULE 02', name: 'Mitigation Engine', icon: <MdTune size={16} />,
-              desc: 'Gradient Reversal Layer (GRL) adversarial disentanglement + Gaussian noise injection. λ-sweep and σ-sweep trade-off curves.',
-              stat: hasData ? `Adv. ↓${(ov.avg_adv_reduction_pct || 0).toFixed(1)}% leakage` : 'Not run',
+              desc: 'LEACE linear erasure, adversarial removal with a gradient reversal layer, and Gaussian noise. Each is re-audited with fresh probes.',
+              stat: hasData ? `${ov.utility_metric || 'TAR'}: ${fmtNum(ov.utility?.baseline)} → LEACE ${fmtNum(ov.utility?.leace)}` : 'Not run',
               status: null, path: '/mitigation', color: '#7c3aed',
             },
             {
               num: 'MODULE 03', name: 'Reporting & Model Cards', icon: <MdAssessment size={16} />,
-              desc: 'IEEE-style model cards with SHA-256 signed audit hash. Fairness MDD + Equalised Odds. Cryptographic accountability chain.',
-              stat: hasData ? 'Report + SHA-256 generated' : 'Not run',
+              desc: 'JSON model card (Mitchell et al., 2019) with a SHA-256 results digest, per-group verification and leakage gaps, and a hash-chained run log.',
+              stat: hasData ? 'Model card generated' : 'Not run',
               status: null, path: '/report', color: '#059669',
             },
           ].map((m, i) => (
@@ -319,7 +327,7 @@ export default function Dashboard() {
         <div className="card" style={{ marginBottom: 20, overflow: 'hidden' }}>
           <div style={{ background: '#0f172a', padding: '12px 18px' }}>
             <div style={{ color: '#f8fafc', fontWeight: 700, fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8 }}>
-              🔒 Live Audit Log
+              Live Audit Log
               <span style={{ background: '#1e293b', color: '#64748b', border: '1px solid #334155', borderRadius: 6, padding: '2px 8px', fontSize: 10 }}>
                 Last 8 entries
               </span>
@@ -354,11 +362,11 @@ export default function Dashboard() {
         {!hasData && (
           <div className="card">
             <div className="empty-state">
-              <div className="empty-state-icon">🚀</div>
+              <div className="empty-state-icon"></div>
               <h3>No Results Yet</h3>
               <p>
-                Click <strong>Deep Run Pipeline</strong> for full results (~3–5 min), or{' '}
-                <strong>Fast Demo</strong> for a quick preview (~45 s).
+                Click <strong>Run pipeline</strong> for full results including the λ and σ sweeps, or{' '}
+                <strong>Run without sweeps</strong> for a faster run.
               </p>
             </div>
           </div>

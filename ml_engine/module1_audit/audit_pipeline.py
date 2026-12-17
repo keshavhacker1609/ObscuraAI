@@ -1,26 +1,33 @@
 """
-Module 1: Attribute Leakage Auditing Pipeline
+Module 1: Attribute leakage audit pipeline.
 
-Full orchestration of:  dataset loading → train/test split → attacker
-training → metrics computation → result persistence.
-
-References:
-  Morales et al. (2020) "SensitiveNets", IEEE TPAMI.
-  Terhorst et al. (2021) "Comprehensive Study of Face Recognition Biases", IEEE TIFS.
+dataset -> identity-disjoint split -> LR + MLP probes per attribute -> summary.
 """
+
+from __future__ import annotations
 
 import json
 import sys
-import numpy as np
 from pathlib import Path
-from sklearn.model_selection import train_test_split
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from ml_engine.config import (
-    RANDOM_SEED, TEST_SIZE, RESULTS_DIR, ATTRIBUTES, DATASET_NAME
+from ml_engine.config import (  # noqa: E402
+    ATTRIBUTES, DATASET_NAME, RANDOM_SEED, RESULTS_DIR, RISK_THRESHOLDS, TEST_SIZE,
 )
-from ml_engine.data.generate_synthetic_celeba import load_dataset
-from ml_engine.module1_audit.attacker import run_attribute_audit
+from ml_engine.data.splits import identity_split, take  # noqa: E402
+from ml_engine.data.synthetic import load_dataset  # noqa: E402
+from ml_engine.module1_audit.attacker import run_attribute_audit  # noqa: E402
+
+
+def prepare_split(ds: dict, seed: int = RANDOM_SEED) -> dict:
+    tr, te = identity_split(ds, TEST_SIZE, seed)
+    attrs = list(ATTRIBUTES)
+    Xtr, ytr, idtr = take(ds, tr, attrs)
+    Xte, yte, idte = take(ds, te, attrs)
+    return {"X_train": Xtr, "y_train": ytr, "ids_train": idtr,
+            "X_test": Xte, "y_test": yte, "ids_test": idte}
 
 
 def run_audit_pipeline(
@@ -29,120 +36,62 @@ def run_audit_pipeline(
     labels: dict = None,
     tag: str = "baseline",
     save: bool = True,
+    identity_ids: np.ndarray = None,
+    seed: int = RANDOM_SEED,
+    split: dict = None,
 ) -> dict:
-    """
-    End-to-end auditing pipeline.
+    if split is None:
+        if embeddings is None or labels is None:
+            ds = load_dataset(dataset_name, seed=seed)
+        else:
+            ds = {"embeddings": embeddings, "identity_ids": identity_ids, **labels}
+        split = prepare_split(ds, seed)
 
-    Parameters
-    ----------
-    dataset_name : which dataset to load if embeddings not provided
-    embeddings   : pre-computed embeddings (N, D), optional
-    labels       : dict of attribute label arrays, optional
-    tag          : identifier for this audit run (e.g. "baseline" / "post_adv")
-    save         : persist JSON results to disk
+    kind = "identity-disjoint" if split["ids_train"] is not None else "per-sample"
+    print(f"\n[Audit:{tag}] train={len(split['X_train']):,} test={len(split['X_test']):,} ({kind} split)")
+    results = run_attribute_audit(split["X_train"], split["X_test"],
+                                  split["y_train"], split["y_test"], tag=tag, seed=seed)
+    results["__summary__"] = _build_summary(results)
 
-    Returns
-    -------
-    Structured audit results dict
-    """
-    print(f"\n{'='*60}")
-    print(f"  MODULE 1: ATTRIBUTE LEAKAGE AUDITING  [tag={tag}]")
-    print(f"{'='*60}")
-
-    # ── 1. Load data ──────────────────────────────────────────────────────────
-    if embeddings is None or labels is None:
-        print(f"\n[Audit] Loading dataset: {dataset_name}")
-        ds = load_dataset(dataset_name)
-        embeddings = ds["embeddings"]
-        labels = {
-            "gender":    ds["gender"],
-            "age_group": ds["age_group"],
-            "ethnicity": ds["ethnicity"],
-        }
-
-    N, D = embeddings.shape
-    print(f"[Audit] Dataset: N={N:,} samples, D={D}-dim embeddings")
-
-    # ── 2. Train / test split (stratified on gender) ──────────────────────────
-    idx_all = np.arange(N)
-    idx_train, idx_test = train_test_split(
-        idx_all,
-        test_size=TEST_SIZE,
-        random_state=RANDOM_SEED,
-        stratify=labels["gender"],
-    )
-
-    X_train = embeddings[idx_train]
-    X_test  = embeddings[idx_test]
-    y_train_dict = {attr: labels[attr][idx_train] for attr in ATTRIBUTES}
-    y_test_dict  = {attr: labels[attr][idx_test]  for attr in ATTRIBUTES}
-
-    print(f"[Audit] Split: Train={len(X_train):,}  Test={len(X_test):,}")
-
-    # ── 3. Run attackers ──────────────────────────────────────────────────────
-    audit_results = run_attribute_audit(
-        X_train, X_test, y_train_dict, y_test_dict,
-        embed_dim=D, tag=tag
-    )
-
-    # ── 4. Compute summary ────────────────────────────────────────────────────
-    summary = _build_summary(audit_results)
-    audit_results["__summary__"] = summary
-
-    print(f"\n[Audit] ── Summary ──────────────────────────────────────")
-    print(f"  Mean Leakage Score : {summary['mean_leakage_score']:.3f}")
-    print(f"  Overall Risk Level : {summary['overall_risk_level']}")
-    for attr, data in audit_results.items():
-        if attr.startswith("__"):
-            continue
-        print(f"  {attr:12s} → AUC={data['best_attacker_auc']:.3f}  Risk={data['risk_level']}")
-
-    # ── 5. Persist ────────────────────────────────────────────────────────────
     if save:
-        out = RESULTS_DIR / f"audit_{tag}.json"
-        _save_json(audit_results, out)
-        print(f"\n[Audit] Results saved to {out}")
-
-    return audit_results
+        _save_json(results, RESULTS_DIR / f"audit_{tag}.json")
+    return results
 
 
 def _build_summary(results: dict) -> dict:
-    from ml_engine.config import RISK_THRESHOLDS
-
-    per_attr = {k: v for k, v in results.items() if not k.startswith("__")}
-    mean_leak = float(np.mean([v["best_leakage_score"] for v in per_attr.values()]))
-    max_auc   = float(np.max([v["best_attacker_auc"]   for v in per_attr.values()]))
-
-    overall_risk = "NEGLIGIBLE"
-    for level, thresh in RISK_THRESHOLDS.items():
-        if max_auc >= thresh:
-            overall_risk = level
+    per = {k: v for k, v in results.items() if not k.startswith("__")}
+    max_auc = float(max(v["best_attacker_auc"] for v in per.values()))
+    overall = "NEGLIGIBLE"
+    for level, thr in RISK_THRESHOLDS.items():
+        if max_auc >= thr:
+            overall = level
             break
-
     return {
-        "mean_leakage_score":   mean_leak,
-        "max_attacker_auc":     max_auc,
-        "overall_risk_level":   overall_risk,
-        "n_attributes_audited": len(per_attr),
+        "mean_leakage_score": float(np.mean([v["best_leakage_score"] for v in per.values()])),
+        "max_attacker_auc": max_auc,
+        "overall_risk_level": overall,
+        "n_attributes_audited": len(per),
     }
 
 
-def _save_json(data: dict, path: Path):
-    """Recursively convert numpy types for JSON serialisation."""
-    def _convert(obj):
-        if isinstance(obj, np.integer):  return int(obj)
-        if isinstance(obj, np.floating): return float(obj)
-        if isinstance(obj, np.ndarray):  return obj.tolist()
-        return obj
+def _to_jsonable(obj):
+    if isinstance(obj, dict):
+        return {str(k): _to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_jsonable(v) for v in obj]
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    return obj
 
-    def _recurse(obj):
-        if isinstance(obj, dict):  return {k: _recurse(v) for k, v in obj.items()}
-        if isinstance(obj, list):  return [_recurse(i) for i in obj]
-        return _convert(obj)
 
+def _save_json(data, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(_recurse(data), f, indent=2)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(_to_jsonable(data), f, indent=2)
 
 
 if __name__ == "__main__":

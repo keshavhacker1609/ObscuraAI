@@ -1,42 +1,45 @@
 """
 Module 3: Metrics Engine
 
-Computes all privacy, utility, and fairness metrics referenced in:
+Privacy, utility and fairness metrics.
 
-  NIST Face Recognition Vendor Test (FRVT) 2023 — Privacy Analysis Framework.
-  Gong & Liu (2021) "Mitigating Face Recognition Bias via Group-Adaptive
-    Classifier", CVPR.
-  Dhar et al. (2021) "PASS: Protected Attribute Suppression System", ICCV.
+Privacy
+  * Probe AUC per attribute (macro one-vs-rest for multi-class), LR and MLP.
+  * Leakage score = (AUC - 0.5) / 0.5, clipped to [0, 1]. AUC chance level is
+    0.5 for every class count, including macro OvR.
 
-Metrics:
-  Privacy:
-    - Attribute inference AUC (per attacker, per attribute)
-    - Privacy Leakage Score (normalised above chance)
-    - Mutual Information estimate
-  Utility:
-    - Cosine similarity preservation
-    - Face verification TAR@FAR (simulated from embedding similarity)
-  Fairness:
-    - Per-demographic leakage disparity
-    - Equalised Odds difference (TPR gap across groups)
-    - Max Demographic Disparity (MDD)
+Utility
+  * Face verification TAR@FAR on identity-disjoint test data: genuine pairs are
+    every same-identity pair, impostor pairs are sampled different-identity
+    pairs; cosine similarity is the score.
+
+Fairness
+  * Per-group verification TAR@FAR (grouped by a demographic attribute) and the
+    max gap between groups.
+  * Per-group leakage of the *other* attributes, and the max gap between groups.
 """
 
-import numpy as np
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 from typing import Optional
-import sys
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-from ml_engine.config import ATTRIBUTES, RANDOM_SEED
+from ml_engine.config import (  # noqa: E402
+    ATTRIBUTES, FAR_TARGETS, N_IMPOSTOR_PAIRS, RANDOM_SEED
+)
 
-np.random.seed(RANDOM_SEED)
 
+# ─── Privacy ──────────────────────────────────────────────────────────────────
 
-# ─── Privacy Metrics ──────────────────────────────────────────────────────────
+def leakage_from_auc(auc: float) -> float:
+    return float(np.clip((auc - 0.5) / 0.5, 0.0, 1.0))
+
 
 def compute_privacy_metrics(audit_results: dict) -> dict:
-    """Extract structured privacy metrics from audit results."""
     metrics = {}
     for attr in ATTRIBUTES:
         if attr not in audit_results:
@@ -47,230 +50,215 @@ def compute_privacy_metrics(audit_results: dict) -> dict:
             "mlp_auc":           r["mlp"]["auc_roc"],
             "best_auc":          r["best_attacker_auc"],
             "leakage_score":     r["best_leakage_score"],
-            "mutual_info":       r["mlp"]["mutual_information"],
             "risk_level":        r["risk_level"],
-            "accuracy":          r["mlp"]["accuracy"],
             "balanced_accuracy": r["mlp"]["balanced_accuracy"],
         }
-
-    aucs  = [v["best_auc"]       for v in metrics.values()]
-    leaks = [v["leakage_score"]  for v in metrics.values()]
+    aucs = [v["best_auc"] for v in metrics.values()]
+    leaks = [v["leakage_score"] for v in metrics.values()]
     metrics["aggregate"] = {
-        "mean_auc":           float(np.mean(aucs)),
-        "max_auc":            float(np.max(aucs)),
-        "mean_leakage_score": float(np.mean(leaks)),
-        "max_leakage_score":  float(np.max(leaks)),
+        "mean_auc": float(np.mean(aucs)), "max_auc": float(np.max(aucs)),
+        "mean_leakage_score": float(np.mean(leaks)), "max_leakage_score": float(np.max(leaks)),
     }
     return metrics
 
 
-# ─── Utility Metrics ──────────────────────────────────────────────────────────
+# ─── Utility: verification TAR@FAR ────────────────────────────────────────────
 
-def compute_verification_tar_at_far(
-    embeddings_original: np.ndarray,
-    embeddings_sanitised: np.ndarray,
-    n_pairs: int = 5000,
-    far_targets: list = [0.001, 0.01, 0.1],
+def _l2n(x):
+    return x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-12)
+
+
+def _pair_cos(E, i, j, chunk: int = 20_000) -> np.ndarray:
+    """Cosine of row pairs, computed in chunks to bound memory."""
+    out = np.empty(len(i), dtype=np.float32)
+    for k in range(0, len(i), chunk):
+        out[k:k + chunk] = np.einsum("ij,ij->i", E[i[k:k + chunk]], E[j[k:k + chunk]])
+    return out
+
+
+def compute_tar_at_far(
+    embeddings: np.ndarray,
+    identity_ids: np.ndarray,
+    far_targets: list = FAR_TARGETS,
+    n_impostor: int = N_IMPOSTOR_PAIRS,
+    seed: int = RANDOM_SEED,
 ) -> dict:
     """
-    Simulate face verification TAR@FAR using cosine similarity.
+    Verification TAR at fixed FAR using cosine similarity.
 
-    Genuine pairs:  original vs. sanitised embedding of the same sample.
-    Impostor pairs: original vs. a different sanitised sample.
+    Returns {"TAR@FAR=0.001": ..., "TAR@FAR=0.01": ..., "n_genuine": ..., "n_impostor": ...,
+             "mean_genuine_similarity": ..., "mean_impostor_similarity": ...}
     """
-    np.random.seed(RANDOM_SEED)
-    N = min(len(embeddings_original), n_pairs)
-    idx = np.random.choice(len(embeddings_original), size=N, replace=False)
+    if identity_ids is None:
+        return {"note": "identity labels unavailable: verification utility not computed"}
 
-    emb_orig = embeddings_original[idx]
-    emb_san  = embeddings_sanitised[idx]
+    rng = np.random.default_rng(seed)
+    E = _l2n(embeddings.astype(np.float32))
+    ids = np.asarray(identity_ids)
 
-    genuine_cos  = np.sum(emb_orig * emb_san, axis=1)
-    idx2 = np.roll(idx, 1)
-    impostor_cos = np.sum(emb_orig * embeddings_sanitised[idx2], axis=1)
-
-    tar_far = {}
-    for far_target in far_targets:
-        n_far = int(far_target * N)
-        if n_far == 0:
+    # Genuine pairs: all within-identity pairs
+    order = np.argsort(ids, kind="stable")
+    ids_sorted = ids[order]
+    bounds = np.flatnonzero(np.diff(ids_sorted)) + 1
+    groups = np.split(order, bounds)
+    gi, gj = [], []
+    for g in groups:
+        if len(g) < 2:
             continue
-        imp_sorted = np.sort(impostor_cos)[::-1]
-        threshold  = imp_sorted[min(n_far - 1, len(imp_sorted) - 1)]
-        tar = float(np.mean(genuine_cos >= threshold))
-        tar_far[f"TAR@FAR{far_target}"] = round(tar, 4)
+        a, b = np.triu_indices(len(g), k=1)
+        gi.append(g[a]); gj.append(g[b])
+    if not gi:
+        return {"note": "no genuine pairs available"}
+    gi = np.concatenate(gi); gj = np.concatenate(gj)
+    genuine = _pair_cos(E, gi, gj)
 
-    tar_far["mean_genuine_similarity"]  = float(np.mean(genuine_cos))
-    tar_far["mean_impostor_similarity"] = float(np.mean(impostor_cos))
-    return tar_far
+    # Impostor pairs: random different-identity pairs
+    ii = rng.integers(0, len(E), size=int(n_impostor * 1.1))
+    jj = rng.integers(0, len(E), size=int(n_impostor * 1.1))
+    m = ids[ii] != ids[jj]
+    ii, jj = ii[m][:n_impostor], jj[m][:n_impostor]
+    impostor = _pair_cos(E, ii, jj)
+
+    out = {}
+    imp_sorted = np.sort(impostor)[::-1]
+    for far in far_targets:
+        k = max(int(np.floor(far * len(impostor))), 1)
+        thr = imp_sorted[k - 1]
+        out[f"TAR@FAR={far:g}"] = float(np.mean(genuine > thr))
+    out.update({
+        "n_genuine": int(len(genuine)),
+        "n_impostor": int(len(impostor)),
+        "mean_genuine_similarity": float(genuine.mean()),
+        "mean_impostor_similarity": float(impostor.mean()),
+    })
+    return out
 
 
-# ─── Fairness Metrics ─────────────────────────────────────────────────────────
+# ─── Fairness ─────────────────────────────────────────────────────────────────
 
-def _compute_equalised_odds_difference(
-    results_by_group: dict,
-    target_attr: str = "gender",
-) -> float:
-    """
-    Equalised Odds Difference: max |TPR_g1 − TPR_g2| across all group pairs.
-
-    Uses balanced_accuracy as a proxy for TPR when ground-truth TPR is unavailable.
-    """
-    baccuracies = []
-    for group, results in results_by_group.items():
-        if target_attr in results:
-            baccuracies.append(results[target_attr]["mlp"]["balanced_accuracy"])
-    if len(baccuracies) < 2:
-        return 0.0
-    return float(max(baccuracies) - min(baccuracies))
-
-
-def compute_fairness_metrics(
-    audit_results_by_group: dict,
+def compute_fairness(
+    embeddings_test: np.ndarray,
+    identity_ids_test: Optional[np.ndarray],
+    labels_test: dict,
+    embeddings_train: Optional[np.ndarray] = None,
+    labels_train: Optional[dict] = None,
+    group_attr: str = "ethnicity",
+    min_group: int = 80,
+    seed: int = RANDOM_SEED,
 ) -> dict:
     """
-    Compute per-demographic fairness metrics.
+    Per-group verification utility and per-group leakage of the other attributes.
 
-    Parameters
-    ----------
-    audit_results_by_group : {group_name: audit_result_dict}
-
-    Returns
-    -------
-    dict with per_group_leakage, max_demographic_disparity,
-    equalised_odds_difference, fairness_gap, n_groups_analyzed.
+    Leakage per group uses probes trained on the full training set and evaluated
+    on each group's test samples.
     """
-    group_leakage = {}
-    for group, results in audit_results_by_group.items():
-        leaks = []
-        for attr in ATTRIBUTES:
-            if attr in results:
-                leaks.append(results[attr]["best_leakage_score"])
-        group_leakage[group] = {
-            "mean_leakage": float(np.mean(leaks)) if leaks else 0.0,
-            "max_leakage":  float(np.max(leaks))  if leaks else 0.0,
-        }
+    names = ATTRIBUTES[group_attr]["labels"]
+    g_test = labels_test[group_attr]
+    other = [a for a in ATTRIBUTES if a != group_attr]
 
-    values = [v["mean_leakage"] for v in group_leakage.values()]
-    mdd    = float(max(values) - min(values)) if len(values) >= 2 else 0.0
-    eod    = _compute_equalised_odds_difference(audit_results_by_group)
+    per_group = {}
+    for g, name in enumerate(names):
+        mask = g_test == g
+        if mask.sum() < min_group:
+            continue
+        entry = {"n_test": int(mask.sum())}
+        if identity_ids_test is not None:
+            tf = compute_tar_at_far(embeddings_test[mask], identity_ids_test[mask],
+                                    n_impostor=50_000)
+            entry["tar_far"] = {k: v for k, v in tf.items() if k.startswith("TAR")}
+        per_group[name] = entry
+
+    leak_gap = None
+    if embeddings_train is not None:
+        from ml_engine.module1_audit.attacker import group_leakage
+        res = group_leakage(embeddings_train, embeddings_test, labels_train, labels_test,
+                            group_attr=group_attr, attrs=other, min_group=min_group, seed=seed)
+        for name, by_attr in res.items():
+            if name in per_group:
+                per_group[name]["leakage_auc"] = by_attr
+        aucs = [np.mean(list(v["leakage_auc"].values()))
+                for v in per_group.values() if "leakage_auc" in v]
+        if len(aucs) >= 2:
+            leak_gap = float(max(aucs) - min(aucs))
+
+    tar_key = f"TAR@FAR={FAR_TARGETS[-1]:g}"
+    tars = [v["tar_far"][tar_key] for v in per_group.values() if "tar_far" in v]
+    tar_gap = float(max(tars) - min(tars)) if len(tars) >= 2 else None
+
+    # Dashboard-compatible view: leakage score per group
+    per_group_leakage = {}
+    for name, v in per_group.items():
+        if "leakage_auc" in v:
+            ls = [leakage_from_auc(a) for a in v["leakage_auc"].values()]
+            per_group_leakage[name] = {"mean_leakage": float(np.mean(ls)),
+                                       "max_leakage": float(np.max(ls))}
 
     return {
-        "per_group_leakage":           group_leakage,
-        "max_demographic_disparity":   mdd,
-        "equalised_odds_difference":   eod,
-        "fairness_gap":                mdd,
-        "n_groups_analyzed":           len(group_leakage),
+        "group_attribute": group_attr,
+        "per_group": per_group,
+        "per_group_leakage": per_group_leakage,
+        "verification_gap": tar_gap,
+        "verification_gap_metric": tar_key,
+        "leakage_auc_gap": leak_gap,
+        "n_groups_analyzed": len(per_group),
+        "max_demographic_disparity": leak_gap if leak_gap is not None else 0.0,
     }
 
 
-def compute_fairness_from_audit(
-    embeddings: np.ndarray,
-    labels: dict,
-    audit_fn,
-    group_attr: str = "ethnicity",
-) -> dict:
-    """
-    Split embeddings by demographic group and compute per-group leakage.
-    """
-    from ml_engine.config import ATTRIBUTES as ATTR_CFG
-    group_labels = labels[group_attr]
-    n_groups     = ATTR_CFG[group_attr]["n_classes"]
-    group_names  = ATTR_CFG[group_attr]["labels"]
-
-    results_by_group = {}
-    for g in range(n_groups):
-        mask = group_labels == g
-        if mask.sum() < 50:
-            continue
-        emb_g    = embeddings[mask]
-        labels_g = {attr: labels[attr][mask] for attr in ATTRIBUTES}
-
-        N_g   = len(emb_g)
-        split = max(int(0.2 * N_g), 10)
-        X_tr, X_te = emb_g[:-split], emb_g[-split:]
-        y_tr = {a: labels_g[a][:-split] for a in ATTRIBUTES}
-        y_te = {a: labels_g[a][-split:]  for a in ATTRIBUTES}
-
-        try:
-            audit = audit_fn(X_tr, X_te, y_tr, y_te, tag=f"group_{group_names[g]}")
-            results_by_group[group_names[g]] = audit
-        except Exception as e:
-            print(f"  [Fairness] Warning: group {group_names[g]} skipped: {e}")
-
-    return compute_fairness_metrics(results_by_group)
-
-
-# ─── Model Card Builder ───────────────────────────────────────────────────────
+# ─── Model card ───────────────────────────────────────────────────────────────
 
 def build_model_card(
     dataset_info: dict,
     audit_results: dict,
     mitigation_results: dict,
     fairness_results: dict,
-    tar_far_results: Optional[dict] = None,
 ) -> dict:
-    """Build an IEEE model card–style structured report."""
-    priv_metrics = compute_privacy_metrics(audit_results)
-
+    priv = compute_privacy_metrics(audit_results)
     card = {
-        "model_card_version": "1.0",
-        "framework":          "ObscuraAI — Privacy Intelligence Framework",
-        "reference":          "IEEE TPAMI / TIFS / ICCV 2021",
-        "dataset":            dataset_info,
+        "model_card_version": "2.0",
+        "framework": "ObscuraAI",
+        "format_note": "Structure follows Mitchell et al. (2019), 'Model Cards for Model Reporting', FAT*.",
+        "dataset": dataset_info,
+        "evaluation_protocol": {
+            "split": "identity-disjoint train/test",
+            "probes": "logistic regression + 2-layer MLP, trained on (sanitised) train, evaluated on test",
+            "leakage_score": "(AUC - 0.5) / 0.5",
+            "utility": "verification TAR@FAR on test identities, cosine similarity",
+        },
         "privacy_analysis": {
-            "baseline":          priv_metrics,
-            "overall_risk":      audit_results.get("__summary__", {}).get("overall_risk_level", "UNKNOWN"),
-            "mean_leakage_score": priv_metrics["aggregate"]["mean_leakage_score"],
+            "baseline": priv,
+            "overall_risk": audit_results.get("__summary__", {}).get("overall_risk_level", "UNKNOWN"),
+            "mean_leakage_score": priv["aggregate"]["mean_leakage_score"],
         },
         "mitigation": {
-            "techniques_applied": ["adversarial_disentanglement", "gaussian_noise_injection"],
-            "comparison_table":   mitigation_results.get("comparison", []),
-            "adversarial_lambda": 0.8,
-            "noise_sigma_best":   0.1,
+            "techniques_applied": ["leace_linear_erasure", "adversarial_grl", "gaussian_noise"],
+            "comparison_table": mitigation_results.get("comparison", []),
+            "utility": mitigation_results.get("utility", {}),
         },
-        "utility": tar_far_results or {
-            "note": "TAR@FAR requires paired identity data; using cosine similarity proxy."
-        },
-        "fairness":          fairness_results,
-        "recommendations":   _generate_recommendations(priv_metrics, fairness_results),
+        "fairness": fairness_results,
+        "limitations": [
+            "Results on the synthetic testbed validate the pipeline; they are not claims about any deployed face-recognition model."
+            if dataset_info.get("synthetic") else
+            "Results depend on the embedding model and dataset; re-audit after any model or data change.",
+            "Probe AUC is a lower bound on leakage: a stronger attacker may extract more.",
+            "LEACE guarantees removal of linearly decodable information only.",
+        ],
+        "recommendations": _recommendations(priv, mitigation_results),
     }
-
     return card
 
 
-def _generate_recommendations(priv_metrics: dict, fairness: dict) -> list:
-    recs  = []
-    agg   = priv_metrics.get("aggregate", {})
-    mean_leak = agg.get("mean_leakage_score", 0)
-    mdd   = fairness.get("max_demographic_disparity", 0)
-    eod   = fairness.get("equalised_odds_difference", 0)
-
-    if mean_leak > 0.7:
-        recs.append("CRITICAL: Apply strong adversarial disentanglement (λ≥1.0) before deployment.")
-    elif mean_leak > 0.4:
-        recs.append("HIGH: Adversarial mitigation with λ=0.8 recommended. Re-evaluate before deployment.")
-    else:
-        recs.append("MODERATE: Noise injection (σ=0.05) sufficient for most threat models.")
-
-    if mdd > 0.2:
-        recs.append(
-            f"FAIRNESS (MDD={mdd:.3f}): Significant demographic disparity detected. "
-            "Apply group-aware regularisation or re-balance training data."
-        )
-
-    if eod > 0.15:
-        recs.append(
-            f"EQUALISED ODDS (EOD={eod:.3f}): Unequal TPR across demographic groups. "
-            "Consider post-processing calibration."
-        )
-
-    if priv_metrics.get("ethnicity", {}).get("best_auc", 0) > 0.8:
-        recs.append(
-            "Ethnicity leakage is HIGH — apply targeted attribute suppression "
-            "for this dimension before public deployment."
-        )
-
-    recs.append(
-        "Periodically re-audit after any model update, fine-tuning, or dataset distribution shift."
-    )
+def _recommendations(priv: dict, mitig: dict) -> list:
+    recs = []
+    comp = {r["attribute"]: r for r in mitig.get("comparison", [])}
+    for attr in ATTRIBUTES:
+        r = comp.get(attr)
+        if not r:
+            continue
+        if r.get("leace_mlp_auc", 0) > 0.6 and r.get("leace_lr_auc", 1) < 0.6:
+            recs.append(f"{attr}: linear erasure removes linear leakage but an MLP probe still reaches "
+                        f"AUC {r['leace_mlp_auc']:.2f}; non-linear leakage remains.")
+    if priv["aggregate"]["max_auc"] >= 0.9:
+        recs.append("Baseline leakage is CRITICAL (best probe AUC ≥ 0.90): do not release raw embeddings.")
+    recs.append("Re-audit after any model update, fine-tuning, or dataset shift.")
     return recs

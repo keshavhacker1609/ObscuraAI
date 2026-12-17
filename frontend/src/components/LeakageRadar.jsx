@@ -23,7 +23,7 @@ export default function LeakageRadar({ auditData = {} }) {
 
   if (!data.length) return (
     <div className="empty-state" style={{ padding: 30 }}>
-      <div className="empty-state-icon">🕷️</div>
+      <div className="empty-state-icon"></div>
       <p>No audit data yet.</p>
     </div>
   );

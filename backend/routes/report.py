@@ -17,7 +17,7 @@ router = APIRouter(prefix="/report", tags=["Report"])
 @router.get("")
 @router.get("/")
 def get_report():
-    """Return the full IEEE model card as JSON."""
+    """Return the full model card as JSON."""
     card = get_cached("model_card")
     if card is None:
         return {"status": "no_results", "message": "Run the pipeline first."}

@@ -36,7 +36,7 @@ app = FastAPI(
     description=(
         "Adversarial Demographic Leakage Auditing & Mitigation Framework. "
         "Detects, reduces, and documents sensitive demographic attribute leakage "
-        "in face recognition embedding spaces with cryptographic audit trails."
+        "in face recognition embedding spaces, with a hash-chained run log."
     ),
     version="2.1.0",
     docs_url="/docs",

@@ -1,5 +1,8 @@
 """
-Cryptographic Audit Log Service
+Hash-chained run log (in memory).
+
+Detects in-place edits to entries; it is not persisted and not signed, so it
+does not prove who wrote the log or that entries were not regenerated.
 
 Maintains a tamper-evident, blockchain-style chain of log entries using SHA-256.
 Each entry includes the hash of the previous entry, making any tampering detectable.

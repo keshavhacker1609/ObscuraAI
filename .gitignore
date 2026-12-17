@@ -41,3 +41,7 @@ logs/
 *.csv
 data/raw/
 data/processed/
+
+# Generated data (regenerated deterministically from seeds)
+ml_engine/data/*.npz
+ml_engine/saved_models/
