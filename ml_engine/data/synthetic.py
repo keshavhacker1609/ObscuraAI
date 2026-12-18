@@ -4,7 +4,7 @@ Controlled synthetic testbed for attribute leakage in face embeddings.
 This is NOT real face data. It is a generative model of face-recognition
 embeddings whose leakage structure is known exactly, so that auditing and
 mitigation methods can be validated before they are run on real embeddings
-(see ``ml_engine/data/real_embeddings.py``).
+(see ``ml_engine/data/real_datasets.py``).
 
 Generative model (per identity i, per image j):
 
@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+import json
 
 import numpy as np
 
@@ -120,6 +122,7 @@ def generate_synthetic_dataset(
         "n_samples": int(n), "n_identities": int(n_id), "embedding_dim": int(embed_dim),
         "a_lin": a_lin, "a_nl": a_nl, "sigma_intra": sigma_intra,
         "identity_dim": id_dim, "seed": int(seed),
+        "attributes": ATTRIBUTES,
     }
 
     if save:
@@ -131,28 +134,32 @@ def generate_synthetic_dataset(
 def load_dataset(dataset_name: str = "synthetic", seed: int = RANDOM_SEED) -> dict:
     """
     Load a dataset as a dict with keys:
-    embeddings (N, D), identity_ids (N,), gender, age_group, ethnicity, meta.
+    embeddings (N, D), identity_ids (N,) or None, one array per attribute, meta.
 
     * ``synthetic``  regenerated deterministically from ``seed``.
     * ``uploaded``   ``data/uploaded_embeddings.npz`` (from the API upload route).
-    * ``real``       ``data/real_embeddings.npz`` (from ``real_embeddings.py``).
+    * anything else  ``data/<name>_embeddings.npz``, written by
+      ``python -m ml_engine.data.real_datasets`` (e.g. ``celeba``, ``rfw``).
+
+    ``meta["attributes"]`` gives the dataset's attribute schema.
     """
     if dataset_name == "synthetic":
         return generate_synthetic_dataset(seed=seed)
 
-    fname = {"uploaded": "uploaded_embeddings.npz", "real": "real_embeddings.npz"}.get(dataset_name)
-    if fname is None:
-        raise NotImplementedError(f"Unknown dataset '{dataset_name}'. Use synthetic | uploaded | real.")
-    path = DATA_DIR / fname
+    path = DATA_DIR / f"{dataset_name}_embeddings.npz"
     if not path.exists():
-        raise FileNotFoundError(f"{path} not found.")
+        raise FileNotFoundError(
+            f"{path} not found. Build it with: python -m ml_engine.data.real_datasets {dataset_name} ...")
     data = np.load(path, allow_pickle=False)
-    ds = {k: data[k] for k in data.files}
+    ds = {k: data[k] for k in data.files if k not in ("meta_json", "files")}
+    stored = json.loads(str(data["meta_json"])) if "meta_json" in data.files else {}
     ds["embeddings"] = _l2n(ds["embeddings"].astype(np.float32))
     if "identity_ids" not in ds:
         ds["identity_ids"] = None  # verification utility cannot be computed
-    ds["meta"] = {"name": dataset_name, "synthetic": False,
+    schema = stored.get("attributes") or {a: c for a, c in ATTRIBUTES.items() if a in ds}
+    ds["meta"] = {**stored, "name": dataset_name, "synthetic": False, "attributes": schema,
                   "n_samples": int(len(ds["embeddings"])),
+                  "n_identities": None if ds["identity_ids"] is None else int(len(np.unique(ds["identity_ids"]))),
                   "embedding_dim": int(ds["embeddings"].shape[1])}
     return ds
 

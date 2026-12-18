@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from ml_engine.config import (  # noqa: E402
-    ATTRIBUTES, DATASET_NAME, RANDOM_SEED, RESULTS_DIR, RISK_THRESHOLDS, TEST_SIZE,
+    DATASET_NAME, RANDOM_SEED, RESULTS_DIR, RISK_THRESHOLDS, TEST_SIZE, attribute_schema,
 )
 from ml_engine.data.splits import identity_split, take  # noqa: E402
 from ml_engine.data.synthetic import load_dataset  # noqa: E402
@@ -23,7 +23,7 @@ from ml_engine.module1_audit.attacker import run_attribute_audit  # noqa: E402
 
 def prepare_split(ds: dict, seed: int = RANDOM_SEED) -> dict:
     tr, te = identity_split(ds, TEST_SIZE, seed)
-    attrs = list(ATTRIBUTES)
+    attrs = list(attribute_schema(ds))
     Xtr, ytr, idtr = take(ds, tr, attrs)
     Xte, yte, idte = take(ds, te, attrs)
     return {"X_train": Xtr, "y_train": ytr, "ids_train": idtr,

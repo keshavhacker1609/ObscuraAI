@@ -1,0 +1,4 @@
+-r requirements.txt
+-r requirements-real.txt
+pytest>=8
+onnx>=1.16   # tests export a small stand-in face model

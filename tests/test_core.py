@@ -88,3 +88,20 @@ def test_grl_runs_and_outputs_unit_norm(ds):
     assert Z.shape == X.shape
     assert np.allclose(np.linalg.norm(Z, axis=1), 1.0, atol=1e-4)
     assert len(h["attr_loss"]) == 1
+
+
+def test_inlp_lowers_linear_probe(ds):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import roc_auc_score
+    from ml_engine.config import INLP_ITERS
+    from ml_engine.module2_mitigate.inlp import InlpEraser
+    tr, te = identity_split(ds, 0.3, seed=0)
+    X = ds["embeddings"]
+    y = {a: ds[a][tr] for a in ATTRIBUTES}
+    er = InlpEraser(n_iters=INLP_ITERS).fit(X[tr], y)
+    assert 0 < er.rank_removed < X.shape[1]
+    P = er.P
+    assert np.allclose(P @ P, P, atol=1e-8) and np.allclose(P, P.T, atol=1e-8)   # orthogonal projector
+    clf = LogisticRegression(max_iter=2000).fit(er.transform(X[tr]) * 20, ds["gender"][tr])
+    auc = roc_auc_score(ds["gender"][te], clf.predict_proba(er.transform(X[te]) * 20)[:, 1])
+    assert auc < 0.6

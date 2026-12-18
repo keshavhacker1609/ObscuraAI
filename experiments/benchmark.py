@@ -10,14 +10,19 @@ Also runs one protocol ablation: the baseline audit with a per-sample split
 (identities shared between train and test), to measure how much that common
 shortcut inflates measured leakage.
 
-Outputs (results/benchmark/):
+Outputs (results/benchmark/ for the synthetic testbed,
+results/benchmark_<dataset>/ for real datasets):
   raw.json        every number from every seed
   summary.json    mean, std and 95% CI per method and metric
   RESULTS.md      tables ready for a paper or README
   privacy_utility.png, probe_gap.png
 
 Usage:
-  python -m experiments.benchmark --seeds 0 1 2 3 4 --workers 5
+  python -m experiments.benchmark --seeds 0 1 2 3 4 --workers 3
+  python -m experiments.benchmark --dataset celeba
+
+Per-seed results are cached; a re-run computes only the methods a cached seed
+does not have yet (e.g. after a new method is added).
 """
 
 from __future__ import annotations
@@ -34,12 +39,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-OUT_DIR = ROOT / "results" / "benchmark"
+OUT_DIR = ROOT / "results" / "benchmark"   # synthetic testbed
+
+
+def out_dir(dataset: str) -> Path:
+    return OUT_DIR if dataset == "synthetic" else ROOT / "results" / f"benchmark_{dataset}"
+
 
 METHODS = [
     ("baseline", "Baseline (no defence)"),
     ("baseline_per_sample_split", "Baseline, per-sample split (ablation)"),
     ("leace", "LEACE (linear erasure)"),
+    ("inlp", "INLP (iterative nullspace projection)"),
     ("grl_1", "GRL λ=1"),
     ("grl_4", "GRL λ=4"),
     ("noise_0.5", "Gaussian noise σ=0.5"),
@@ -47,32 +58,35 @@ METHODS = [
 ]
 
 
-def run_seed(seed: int, dataset: str = "synthetic", threads: int = 2) -> dict:
+def run_seed(seed: int, dataset: str = "synthetic", threads: int = 2, existing: dict | None = None) -> dict:
     import warnings
     warnings.filterwarnings("ignore")
     import torch
     torch.set_num_threads(threads)
     from sklearn.model_selection import train_test_split
 
-    from ml_engine.config import ATTRIBUTES, FAR_TARGETS
+    from ml_engine.config import FAR_TARGETS, INLP_ITERS, attribute_schema
     from ml_engine.data.synthetic import load_dataset
     from ml_engine.module1_audit.attacker import run_attribute_audit
     from ml_engine.module1_audit.audit_pipeline import prepare_split
     from ml_engine.module2_mitigate.adversarial import (
         apply_disentangler, train_adversarial_disentangler,
     )
+    from ml_engine.module2_mitigate.inlp import InlpEraser
     from ml_engine.module2_mitigate.leace import LeaceEraser
     from ml_engine.module2_mitigate.noise_injection import inject_gaussian_noise
     from ml_engine.module3_report.metrics_engine import compute_tar_at_far
 
     t0 = time.time()
-    attrs = list(ATTRIBUTES)
     ds = load_dataset(dataset, seed=seed)
+    schema = attribute_schema(ds)
+    attrs = list(schema)
     sp = prepare_split(ds, seed)
     Xtr, Xte, ytr, yte, idte = sp["X_train"], sp["X_test"], sp["y_train"], sp["y_test"], sp["ids_test"]
 
     def evaluate(a, b, y1=ytr, y2=yte, ids=idte):
-        r = run_attribute_audit(a, b, y1, y2, seed=seed, with_details=False, verbose=False)
+        r = run_attribute_audit(a, b, y1, y2, seed=seed, with_details=False, verbose=False,
+                                schema=schema)
         row = {f"{x}/{p}": r[x][k]["auc_roc"] for x in attrs
                for p, k in (("lr", "logistic_regression"), ("mlp", "mlp"))}
         row.update({f"{x}/best": r[x]["best_attacker_auc"] for x in attrs})
@@ -83,31 +97,45 @@ def run_seed(seed: int, dataset: str = "synthetic", threads: int = 2) -> dict:
                 row[f"TAR@FAR={far:g}"] = tf.get(f"TAR@FAR={far:g}")
         return row
 
-    res = {"seed": seed, "n_train": int(len(Xtr)), "n_test": int(len(Xte))}
-    res["baseline"] = evaluate(Xtr, Xte)
+    res = dict(existing or {})
+    res.update({"seed": seed, "n_train": int(len(Xtr)), "n_test": int(len(Xte))})
+    todo = lambda key: key not in res          # noqa: E731
+
+    if todo("baseline"):
+        res["baseline"] = evaluate(Xtr, Xte)
 
     # Ablation: per-sample split (identities overlap between train and test)
-    idx = np.arange(len(ds["embeddings"]))
-    a, b = train_test_split(idx, test_size=0.2, random_state=seed, stratify=ds["gender"])
-    res["baseline_per_sample_split"] = evaluate(
-        ds["embeddings"][a], ds["embeddings"][b],
-        {x: ds[x][a] for x in attrs}, {x: ds[x][b] for x in attrs}, ids=None)
+    if todo("baseline_per_sample_split"):
+        idx = np.arange(len(ds["embeddings"]))
+        a, b = train_test_split(idx, test_size=0.2, random_state=seed, stratify=ds[attrs[0]])
+        res["baseline_per_sample_split"] = evaluate(
+            ds["embeddings"][a], ds["embeddings"][b],
+            {x: ds[x][a] for x in attrs}, {x: ds[x][b] for x in attrs}, ids=None)
 
-    nc = {x: ATTRIBUTES[x]["n_classes"] for x in attrs}
-    er = LeaceEraser().fit(Xtr, ytr, nc)
-    res["leace"] = evaluate(er.transform(Xtr), er.transform(Xte))
+    if todo("leace"):
+        nc = {x: schema[x]["n_classes"] for x in attrs}
+        er = LeaceEraser().fit(Xtr, ytr, nc)
+        res["leace"] = evaluate(er.transform(Xtr), er.transform(Xte))
+
+    if todo("inlp"):
+        er = InlpEraser(n_iters=INLP_ITERS, seed=seed).fit(Xtr, ytr)
+        row = evaluate(er.transform(Xtr), er.transform(Xte))
+        row["rank_removed"] = er.rank_removed
+        res["inlp"] = row
 
     for lam in (1.0, 4.0):
-        m, h = train_adversarial_disentangler(Xtr, ytr, lam=lam, seed=seed)
-        row = evaluate(apply_disentangler(m, Xtr), apply_disentangler(m, Xte))
-        row["final_discriminator_ce"] = h["attr_loss"][-1]
-        res[f"grl_{lam:g}"] = row
+        if todo(f"grl_{lam:g}"):
+            m, h = train_adversarial_disentangler(Xtr, ytr, lam=lam, seed=seed, schema=schema)
+            row = evaluate(apply_disentangler(m, Xtr), apply_disentangler(m, Xte))
+            row["final_discriminator_ce"] = h["attr_loss"][-1]
+            res[f"grl_{lam:g}"] = row
 
     for sig in (0.5, 1.0):
-        res[f"noise_{sig:g}"] = evaluate(inject_gaussian_noise(Xtr, sig, seed=seed),
-                                         inject_gaussian_noise(Xte, sig, seed=seed + 1))
+        if todo(f"noise_{sig:g}"):
+            res[f"noise_{sig:g}"] = evaluate(inject_gaussian_noise(Xtr, sig, seed=seed),
+                                             inject_gaussian_noise(Xte, sig, seed=seed + 1))
 
-    res["runtime_s"] = round(time.time() - t0, 1)
+    res["runtime_s"] = round((existing or {}).get("runtime_s", 0) + time.time() - t0, 1)
     print(f"[seed {seed}] done in {res['runtime_s']}s", flush=True)
     return res
 
@@ -120,6 +148,8 @@ T95 = {2: 12.71, 3: 4.30, 4: 3.18, 5: 2.78, 6: 2.57, 7: 2.45, 8: 2.36, 9: 2.31, 
 def summarise(runs: list) -> dict:
     out = {}
     for key, _ in METHODS:
+        if not all(key in r for r in runs):
+            continue
         metrics = sorted({m for r in runs for m in r[key]})
         out[key] = {}
         for m in metrics:
@@ -140,8 +170,7 @@ def fmt(s: dict, m: str) -> str:
 
 
 def write_markdown(summary: dict, runs: list, meta: dict) -> str:
-    from ml_engine.config import ATTRIBUTES
-    attrs = list(ATTRIBUTES)
+    attrs = list(meta["attributes"])
     L = []
     L.append("# ObscuraAI benchmark results\n")
     L.append(f"Dataset: **{meta['dataset']}** · seeds: {meta['seeds']} · "
@@ -155,6 +184,8 @@ def write_markdown(summary: dict, runs: list, meta: dict) -> str:
     L.append(hdr)
     L.append("|" + "---|" * (1 + 2 * len(attrs) + 2))
     for key, label in METHODS:
+        if key not in summary:
+            continue
         s = summary[key]
         cells = [fmt(s, f"{a}/{p}") for a in attrs for p in ("lr", "mlp")]
         cells += [fmt(s, "TAR@FAR=0.001"), fmt(s, "TAR@FAR=0.01")]
@@ -163,16 +194,14 @@ def write_markdown(summary: dict, runs: list, meta: dict) -> str:
     return "\n".join(L)
 
 
-def plot(summary: dict, out_dir: Path):
+def plot(summary: dict, out_dir: Path, attrs: list):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from ml_engine.config import ATTRIBUTES
-    attrs = list(ATTRIBUTES)
 
     fig, ax = plt.subplots(figsize=(6.5, 4.5))
     for key, label in METHODS:
-        s = summary[key]
+        s = summary.get(key, {})
         if "TAR@FAR=0.001" not in s:
             continue
         x, xe = s["mean_best_auc"]["mean"], s["mean_best_auc"]["std"]
@@ -188,8 +217,9 @@ def plot(summary: dict, out_dir: Path):
     fig.savefig(out_dir / "privacy_utility.png", dpi=200)
     plt.close(fig)
 
-    fig, axes = plt.subplots(1, len(attrs), figsize=(12, 3.8), sharey=True)
-    keys = [k for k, _ in METHODS if k != "baseline_per_sample_split"]
+    fig, axes = plt.subplots(1, len(attrs), figsize=(4 * len(attrs) + 1, 3.8), sharey=True, squeeze=False)
+    axes = axes[0]
+    keys = [k for k, _ in METHODS if k != "baseline_per_sample_split" and k in summary]
     labels = {k: l for k, l in METHODS}
     for ax, a in zip(axes, attrs):
         xs = np.arange(len(keys))
@@ -217,31 +247,41 @@ def main():
     ap.add_argument("--dataset", default="synthetic")
     args = ap.parse_args()
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    t0 = time.time()
-    cache = OUT_DIR / "seeds"
-    cache.mkdir(exist_ok=True)
+    from ml_engine.config import attribute_schema
+    from ml_engine.data.synthetic import load_dataset
+    ds_meta = load_dataset(args.dataset, seed=args.seeds[0])["meta"]
+
+    out = out_dir(args.dataset)
+    cache = out / "seeds"
+    cache.mkdir(parents=True, exist_ok=True)
+    keys = [k for k, _ in METHODS]
 
     def cached(seed):
         f = cache / f"{args.dataset}_seed{seed}.json"
         return json.loads(f.read_text()) if f.exists() else None
 
-    todo = [s for s in args.seeds if cached(s) is None]
+    todo = [s for s in args.seeds if not (cached(s) and all(k in cached(s) for k in keys))]
     if todo:
+        prev = [cached(s) for s in todo]
         with ProcessPoolExecutor(max_workers=min(args.workers, len(todo))) as ex:
-            for seed, res in zip(todo, ex.map(run_seed, todo, [args.dataset] * len(todo))):
+            jobs = ex.map(run_seed, todo, [args.dataset] * len(todo), [2] * len(todo), prev)
+            for seed, res in zip(todo, jobs):
                 (cache / f"{args.dataset}_seed{seed}.json").write_text(json.dumps(res, indent=2))
     runs = [cached(s) for s in args.seeds]
     meta = {"dataset": args.dataset, "seeds": args.seeds,
             "n_samples": runs[0]["n_train"] + runs[0]["n_test"],
+            "n_identities": ds_meta.get("n_identities"),
+            "attributes": attribute_schema({"meta": ds_meta}),
+            "source": {k: ds_meta[k] for k in ("source", "model", "sanity", "max_ids", "max_per_id")
+                       if k in ds_meta},
             "seed_runtime_s": [r["runtime_s"] for r in runs]}
 
     summary = summarise(runs)
-    (OUT_DIR / "raw.json").write_text(json.dumps({"meta": meta, "runs": runs}, indent=2))
-    (OUT_DIR / "summary.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2))
-    (OUT_DIR / "RESULTS.md").write_text(write_markdown(summary, runs, meta), encoding="utf-8")
-    plot(summary, OUT_DIR)
-    print(f"Benchmark done ({len(runs)} seeds): {OUT_DIR}")
+    (out / "raw.json").write_text(json.dumps({"meta": meta, "runs": runs}, indent=2))
+    (out / "summary.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2))
+    (out / "RESULTS.md").write_text(write_markdown(summary, runs, meta), encoding="utf-8")
+    plot(summary, out, list(meta["attributes"]))
+    print(f"Benchmark done ({len(runs)} seeds): {out}")
 
 
 if __name__ == "__main__":

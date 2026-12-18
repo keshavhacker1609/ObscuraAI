@@ -44,6 +44,22 @@ ATTRIBUTES = {
     "ethnicity": {"n_classes": 5, "labels": ["White", "Black", "Asian", "Indian", "Other"]},
 }
 
+# INLP baseline (Ravfogel et al., 2020): linear classifiers removed per attribute
+INLP_ITERS      = 10
+
+
+def attribute_schema(ds: dict) -> dict:
+    """Attributes a dataset carries: {name: {"n_classes", "labels"}}.
+
+    Real datasets store their own schema (CelebA: gender, age; RFW: ethnicity);
+    the synthetic testbed uses ATTRIBUTES.
+    """
+    schema = (ds.get("meta") or {}).get("attributes")
+    if schema:
+        return schema
+    return {a: c for a, c in ATTRIBUTES.items() if a in ds}
+
+
 # ─── Attacker Probes ──────────────────────────────────────────────────────────
 LR_MAX_ITER     = 2000
 MLP_HIDDEN      = (256, 128)

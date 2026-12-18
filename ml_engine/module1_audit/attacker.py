@@ -149,11 +149,17 @@ def run_attribute_audit(
     mlp_epochs: int = MLP_EPOCHS,
     with_details: bool = True,
     verbose: bool = True,
+    schema: dict | None = None,
 ) -> dict:
-    """Train LR + MLP probes per attribute on X_train, evaluate on X_test."""
+    """Train LR + MLP probes per attribute on X_train, evaluate on X_test.
+
+    ``schema`` maps attribute -> {"n_classes", "labels"}; defaults to the
+    synthetic testbed's ATTRIBUTES.
+    """
+    schema = schema or ATTRIBUTES
     results = {}
-    for attr in (attrs or list(ATTRIBUTES)):
-        cfg = ATTRIBUTES[attr]
+    for attr in (attrs or list(schema)):
+        cfg = schema[attr]
         k = cfg["n_classes"]
         y_tr, y_te = y_train_dict[attr], y_test_dict[attr]
         scaler, lr, mlp = _fit_probes(X_train, y_tr, k, seed, mlp_epochs)
@@ -205,18 +211,19 @@ def run_attribute_audit(
 def group_leakage(
     X_train, X_test, y_train_dict, y_test_dict,
     group_attr: str, attrs: list, min_group: int = 80,
-    seed: int = RANDOM_SEED,
+    seed: int = RANDOM_SEED, schema: dict | None = None,
 ) -> dict:
     """
     Train probes once on the full train set, then report best-probe AUC for each
     attribute separately within each test group of ``group_attr``.
     Returns {group_name: {attr: auc}}.
     """
-    names = ATTRIBUTES[group_attr]["labels"]
+    schema = schema or ATTRIBUTES
+    names = schema[group_attr]["labels"]
     g_te = y_test_dict[group_attr]
     out = {n: {} for n in names}
     for attr in attrs:
-        k = ATTRIBUTES[attr]["n_classes"]
+        k = schema[attr]["n_classes"]
         scaler, lr, mlp = _fit_probes(X_train, y_train_dict[attr], k, seed, MLP_EPOCHS)
         p_lr, p_mlp = _probs(scaler, lr, mlp, X_test, k)
         for g, name in enumerate(names):

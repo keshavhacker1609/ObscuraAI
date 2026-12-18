@@ -77,13 +77,14 @@ class EmbeddingProjector(nn.Module):
 
 
 class AdversarialDisentangler(nn.Module):
-    def __init__(self, embed_dim: int, lam: float):
+    def __init__(self, embed_dim: int, lam: float, schema: dict | None = None):
         super().__init__()
+        schema = schema or ATTRIBUTES
         self.projector = EmbeddingProjector(embed_dim)
         self.grl = GradientReversal(lam)
         self.discriminators = nn.ModuleDict({
             a: nn.Sequential(nn.Linear(embed_dim, 256), nn.GELU(), nn.Linear(256, c["n_classes"]))
-            for a, c in ATTRIBUTES.items()
+            for a, c in schema.items()
         })
 
         # unit-norm embeddings have coordinates ~1/sqrt(D); rescale so the
@@ -112,12 +113,15 @@ def train_adversarial_disentangler(
     seed: int = RANDOM_SEED,
     disc_steps: int = 2,
     verbose: bool = False,
+    schema: dict | None = None,
 ):
     torch.manual_seed(seed)
     X = torch.tensor(X_train, dtype=torch.float32)
     X = F.normalize(X, dim=1)
-    Y = {a: torch.tensor(y_train_dict[a], dtype=torch.long) for a in ATTRIBUTES}
-    model = AdversarialDisentangler(X.shape[1], lam)
+    schema = schema or ATTRIBUTES
+    attrs = list(schema)
+    Y = {a: torch.tensor(y_train_dict[a], dtype=torch.long) for a in attrs}
+    model = AdversarialDisentangler(X.shape[1], lam, schema)
     opt = torch.optim.Adam(model.parameters(), lr=ADV_LR)
     opt_d = torch.optim.Adam(model.discriminators.parameters(), lr=ADV_LR)
     ce = nn.CrossEntropyLoss()
@@ -128,8 +132,9 @@ def train_adversarial_disentangler(
         perm = torch.randperm(len(X), generator=g)
         s_tot = a_tot = 0.0
         nb = 0
-        for i in range(0, len(X) - 255, 256):
-            idx = perm[i:i + 256]
+        bs = min(256, len(X))   # full batches only; identical to fixed 256 when N >= 256
+        for i in range(0, len(X) - bs + 1, bs):
+            idx = perm[i:i + bs]
             xb = X[idx]
             # extra discriminator-only steps keep the adversary near-optimal,
             # so the projector cannot win by out-pacing a weak discriminator
@@ -137,11 +142,11 @@ def train_adversarial_disentangler(
                 with torch.no_grad():
                     zd = model.projector(xb)
                 ld = model.discriminate(zd)
-                l_d = sum(ce(ld[a], Y[a][idx]) for a in ATTRIBUTES) / len(ATTRIBUTES)
+                l_d = sum(ce(ld[a], Y[a][idx]) for a in attrs) / len(attrs)
                 opt_d.zero_grad(); l_d.backward(); opt_d.step()
             z, logits = model(xb)
             l_sim = similarity_preservation_loss(xb, z)
-            l_att = sum(ce(logits[a], Y[a][idx]) for a in ATTRIBUTES) / len(ATTRIBUTES)
+            l_att = sum(ce(logits[a], Y[a][idx]) for a in attrs) / len(attrs)
             # GRL already multiplies the projector's gradient by -λ; the
             # discriminators see the plain CE gradient.
             loss = l_sim + l_att
