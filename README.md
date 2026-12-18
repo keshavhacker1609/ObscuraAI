@@ -222,4 +222,4 @@ alignment, are in [docs/REAL_DATA.md](docs/REAL_DATA.md).
 
 ## Authors
 
-Keshav Singla · Abhilipsa Sahoo, SRM Institute of Science and Technology, Chennai.
+Keshav Singla, SRM Institute of Science and Technology, Chennai.

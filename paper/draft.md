@@ -1,6 +1,6 @@
 # Does Attribute Leakage Survive Mitigation? A Controlled Benchmark of Linear Erasure, Adversarial Removal and Noise on Face-Recognition Embeddings
 
-*Keshav Singla, Abhilipsa Sahoo — SRM Institute of Science and Technology, Chennai*
+*Keshav Singla — SRM Institute of Science and Technology, Chennai*
 
 **Status: working draft.** All results so far are on a synthetic testbed. The
 real-embedding experiments (ArcFace on CelebA and RFW, Section 4.2) are implemented
